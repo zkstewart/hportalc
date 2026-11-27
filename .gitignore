@@ -1,0 +1,5 @@
+# Machine-specific hook config (copy from hpc_guard.json.example)
+local/claude/hooks/hpc_guard.json
+__pycache__/
+*.pyc
+*.~[0-9]*~

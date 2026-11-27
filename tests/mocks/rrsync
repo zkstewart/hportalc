@@ -1,0 +1,2 @@
+#!/bin/bash
+echo "rrsync $* :: $SSH_ORIGINAL_COMMAND" >> "$MOCK_STATE/calls.log"

@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "qstat $*" >> "$MOCK_STATE/calls.log"
+echo "mock qstat output for: $*"

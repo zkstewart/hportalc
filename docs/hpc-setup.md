@@ -1,0 +1,116 @@
+# HPC-side setup (human)
+
+Everything here is done **by you, logged in with your normal account**. The
+agent never performs these steps.
+
+## 0. Before you start
+
+- Read [rollout-plan.md](rollout-plan.md) and get answers from your HPC admins,
+  especially on automated SSH access and forced-command keys.
+- Generate the agent's key on your PC first (see [local-setup.md](local-setup.md),
+  step 1). You'll need the **public** key here.
+
+## 1. Get the repo onto the HPC
+
+```bash
+git clone <your remote for hportalc> ~/hportalc
+```
+
+Or copy it with your personal account: `rsync -av ~/github/hportalc/ hpc:hportalc/`.
+
+## 2. Install the gate
+
+```bash
+~/hportalc/hpc/install.sh --dry-run
+```
+
+```bash
+~/hportalc/hpc/install.sh
+```
+
+This creates:
+
+| Path | Contents | Agent can write? |
+|---|---|---|
+| `~/.local/share/agent_gate/bin/` | `agent_gate.sh`, `check_job_script.sh` | no |
+| `~/.config/agent_gate/agent_gate.conf` | limits, paths, denylist | no |
+| `~/agent_jobs/jobs/` | job scripts the agent uploads | yes (via rsync) |
+| `~/agent_jobs/logs/` | PBS stdout/stderr (default output location) | yes |
+| `~/.agent_gate/` | audit log, job ledger, copies of submitted scripts | no |
+
+Check the "tools from a NON-login shell" section of the output. Forced commands
+run without your login profile, so `qsub` may not be on `PATH`. If anything shows
+as `MISSING`, find it in a login shell (`command -v qsub`) and put the absolute
+path in `agent_gate.conf` (`QSUB=/opt/pbs/bin/qsub` and so on). The same applies
+to `rrsync`. If your rsync is older than 3.2.4, `rrsync` may be a Perl script under
+`/usr/share/doc/rsync/scripts/`. If it isn't present at all, copy one into
+`~/.local/share/agent_gate/bin/` and point `RRSYNC` at it. Note that the old Perl
+version does not support `-no-del`, so set `RRSYNC_OPTS=()`.
+
+## 3. Review the config
+
+```bash
+nano ~/.config/agent_gate/agent_gate.conf
+```
+
+- `MAX_*`: match your HPC's limits and your own comfort level. The defaults
+  follow the notes in your PBS template (48h, 24 cpus, 220G) and allow 5 jobs at once.
+- `READ_ROOTS`: add directories the agent should be able to `ls`/`tail`, such as
+  the pipeline work directory. Leave out raw data directories unless needed.
+- `DENY_PATTERNS`: extend it if your pipeline has other dangerous commands.
+
+**Then copy this file to your PC** as `~/.config/agent_gate/agent_gate.conf`, so
+the local hook checks scripts against the same limits:
+
+```bash
+rsync -av hpc:.config/agent_gate/agent_gate.conf ~/.config/agent_gate/
+```
+
+(Run that on your PC, using your personal alias.)
+
+## 4. Authorise the agent key
+
+Append **one line** to `~/.ssh/authorized_keys`. The installer prints it with the
+right path. Paste the agent's public key in place of `AAAA…`:
+
+```
+command="/home/<HPC_USER>/.local/share/agent_gate/bin/agent_gate.sh",restrict ssh-ed25519 AAAA… hportalc-agent
+```
+
+Optional: put `from="203.0.113.7"` (your PC's public IP or institution range) in
+front of `command=` so the key only works from there. Comma-separate the options:
+`from="…",command="…",restrict ssh-ed25519 …`
+
+Check permissions (sshd ignores keys in group- or world-writable files):
+
+```bash
+chmod 700 ~/.ssh
+```
+
+```bash
+chmod 600 ~/.ssh/authorized_keys
+```
+
+> Some HPCs manage `authorized_keys` centrally or disable `command=` options.
+> If that's the case, this design needs admin help; see rollout-plan.md.
+
+## 5. Protect your data
+
+```bash
+~/hportalc/hpc/protect_data.sh /scratch/<HPC_USER>/myproject/{assembly,hic,nanopore,reference}
+```
+
+That's a dry run. Re-run with `--apply` once the list looks right. Use `--undo`
+when *you* need to change something.
+
+Do **not** protect the pipeline's work directory. Jobs need to write there.
+
+## 6. Smoke test from your PC
+
+See [rollout-plan.md](rollout-plan.md), stage 2.
+
+## Maintenance
+
+- Update the scripts with `git pull`, then re-run `install.sh` (old copies are kept as `*.~N~`).
+- The audit log grows slowly. Rotate it whenever you like: `mv ~/.agent_gate/gate.log{,.1}`.
+- Revoke access: remove the line from `authorized_keys`.

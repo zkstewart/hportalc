@@ -1,0 +1,67 @@
+# Rollout plan
+
+Nothing here has been tested on a real HPC. Go through these stages in order and
+only move on once each one behaves as expected.
+
+## Stage 0: questions for your HPC admins / acceptable-use policy
+
+- [ ] Is automated, non-interactive SSH access (scripts or tools logging in for you) allowed?
+- [ ] Are user-managed `~/.ssh/authorized_keys` honoured, and are `command="…"` /
+      `restrict` / `from="…"` options allowed? (Some sites manage keys centrally.)
+- [ ] Is SSH connection multiplexing (`ControlMaster`/`ControlPersist`) allowed, and for how long?
+- [ ] Is 2FA required for every connection, and does it apply to key logins?
+- [ ] Is there a policy on AI or LLM tools acting on your behalf, and on which data
+      they may see (job logs and file listings are sent to the model provider)?
+- [ ] Can a separate service or project account be created for automated work,
+      with read-only group access to your data? (Strongest isolation; see threat-model.md.)
+- [ ] Any limits on job submission rate, total queued jobs, or login-node commands
+      that `agent_gate.conf` should reflect?
+- [ ] Is `/scratch` backed up or purged? (This affects how much protection you need.)
+- [ ] Where do `qsub`/`qstat`/`qselect`/`rrsync` live (absolute paths)?
+
+## Stage 1: local only (possible now)
+
+- [ ] `tests/run_tests.sh` passes.
+- [ ] Feed the hook a few commands by hand (local-setup.md step 5) and check the decisions.
+- [ ] Run `hpc/bin/check_job_script.sh --config <conf> <script>` on some real
+      pipeline job scripts and tune limits and denylist so honest scripts pass.
+
+## Stage 2: gate installed, human drives it
+
+Install per hpc-setup.md, then from your PC (not the agent):
+
+- [ ] `ssh hpc-agent help` → help text.
+- [ ] `ssh hpc-agent` (no command) → DENIED.
+- [ ] `ssh hpc-agent 'ls; id'`, `ssh hpc-agent bash`, `ssh hpc-agent rm x` → DENIED.
+- [ ] `ssh -t hpc-agent help` → no TTY (restrict) and still only the gate.
+- [ ] `rsync -av templates/agent_job_template.sh hpc-agent:jobs/` → file appears in `~/agent_jobs/jobs/`.
+- [ ] `rsync -av --delete somedir/ hpc-agent:jobs/` → refused by rrsync.
+- [ ] `ssh hpc-agent check jobs/agent_job_template.sh` → OK (after editing the CHANGE_ME name).
+- [ ] Submit a trivial job (`sleep 60; echo hi`) with tiny resources; `qstat`; read the log.
+- [ ] `ssh hpc-agent qdel <one of YOUR non-agent jobs>` → DENIED.
+- [ ] `ssh hpc-agent cat /etc/passwd` → DENIED; `cat` of a big file → DENIED.
+- [ ] Submit a script containing `rm -rf` or `chmod` → DENIED with reasons.
+- [ ] Protected data: from a normal shell, `touch` a file in a protected dir → Permission denied.
+- [ ] Check `~/.agent_gate/gate.log` and `ledger.tsv` recorded all of the above.
+
+## Stage 3: agent drives it, qsub on "ask"
+
+- [ ] Add settings, hook and CLAUDE.md to a scratch project (not mypipeline yet).
+- [ ] Ask the agent to run a small two-step job chain (`-W depend=afterok`).
+- [ ] Approve each `qsub`/`rsync` prompt; watch how often it polls and how it reacts to DENIED.
+- [ ] Review the audit log and submitted scripts afterwards.
+
+## Stage 4: real pipeline
+
+- [ ] Point `READ_ROOTS` at the mypipeline work directory.
+- [ ] Run one pipeline stage with the agent, qsub still on "ask".
+- [ ] Only after several clean runs, consider moving `qsub` to "allow".
+
+## Known things to verify on the real system
+
+- The output format of `qsub` (the gate takes the last line as the job ID) and `qselect`.
+- Whether job IDs in `qselect` output match the ones `qsub` prints (the gate
+  compares only the numeric part, so `1234.pbsserver` and `1234.pbsserver.hpc.edu` match).
+- Whether array job IDs (`1234[]`) work with `qdel` and the ledger, if you enable arrays.
+- The `rrsync` version and whether it supports `-no-del`.
+- Whether the forced-command environment has `$USER` set and PBS on `PATH`.

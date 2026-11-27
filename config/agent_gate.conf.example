@@ -1,0 +1,82 @@
+# agent_gate.conf -- settings shared by agent_gate.sh and check_job_script.sh
+#
+# This file is sourced by bash. It must be owned by you and NOT be writable by
+# the agent, so it lives outside the agent's staging directory:
+#
+#   HPC side:    ~/.config/agent_gate/agent_gate.conf   (created by hpc/install.sh)
+#   Local side:  a copy of the same file, referenced from local/claude/hooks/hpc_guard.json,
+#                so the local pre-upload check applies the same limits.
+#
+# install.sh replaces __HPC_HOME__ with your HPC home directory. On your local PC,
+# copy the generated file back down rather than editing this template by hand, so
+# that paths refer to the HPC filesystem on both sides.
+
+HPC_HOME="__HPC_HOME__"
+
+# ---------------------------------------------------------------------------
+# Locations
+# ---------------------------------------------------------------------------
+
+# The only directory the agent can write to (via rsync). Job scripts go in
+# $STAGE_DIR/jobs, scheduler stdout/stderr default to $STAGE_DIR/logs.
+STAGE_DIR="$HPC_HOME/agent_jobs"
+
+# Gate state: audit log, job ledger, copies of every submitted script.
+# Must NOT be inside STAGE_DIR (the agent could otherwise rewrite the ledger).
+STATE_DIR="$HPC_HOME/.agent_gate"
+
+# Directories the agent may inspect with ls/head/tail/cat (read-only commands).
+# STAGE_DIR is always included. Add pipeline output directories here if you want
+# the agent to look at results, e.g. "/scratch/USER/project/workdir".
+READ_ROOTS=(
+    "$STAGE_DIR"
+)
+
+# ---------------------------------------------------------------------------
+# Scheduler and tool paths
+# ---------------------------------------------------------------------------
+# Forced commands run in a non-login shell, so PBS may not be on PATH.
+# Use absolute paths if `command -v qsub` differs between login and non-login
+# shells on your HPC (e.g. /opt/pbs/bin/qsub).
+QSUB="qsub"
+QSTAT="qstat"
+QDEL="qdel"
+QSELECT="qselect"
+RRSYNC="rrsync"             # restricted rsync; ships with rsync >= 3.2.4 (older: /usr/share/doc/rsync/scripts/rrsync)
+RRSYNC_OPTS=(-no-del)       # forbid --delete / --remove-source-files inside the staging dir
+
+# ---------------------------------------------------------------------------
+# Job policy (enforced by check_job_script.sh)
+# ---------------------------------------------------------------------------
+JOB_NAME_PREFIX="agent_"    # every job must be named agent_*, so they are easy to spot in qstat
+MAX_ACTIVE_JOBS=5           # queued + running jobs submitted through the gate
+MAX_WALLTIME_HOURS=48
+MAX_NCPUS=24
+MAX_MEM_GB=220
+MAX_ARRAY_SUBJOBS=0         # 0 = array jobs (#PBS -J) not allowed
+
+# Directives allowed in -W. Anything else in -W is rejected.
+ALLOWED_W_DIRECTIVES=(depend)
+
+# ---------------------------------------------------------------------------
+# Read limits for cat/head/tail (these run on the login node, so keep them small)
+# ---------------------------------------------------------------------------
+MAX_CAT_BYTES=1048576       # 1 MiB; use head/tail for anything bigger
+MAX_TAIL_LINES=2000
+
+# ---------------------------------------------------------------------------
+# Content denylist (extended regex, matched against non-comment lines)
+# ---------------------------------------------------------------------------
+# A speed bump against accidents, NOT a security boundary: a determined script
+# can always obfuscate. Read-only permissions on your data are the real backstop
+# (see docs/threat-model.md).
+DENY_PATTERNS=(
+    '(^|[^[:alnum:]_.-])rm[[:space:]]+(-[[:alnum:]]*[rRf]|--recursive|--force)'   # recursive/forced rm
+    '(^|[^[:alnum:]_.-])(chmod|chown|chgrp|setfacl|chattr)([[:space:]]|$)'         # could undo read-only protection
+    '(^|[^[:alnum:]_.-])find[[:space:]].*-delete'                                    # find ... -delete
+    '(^|[^[:alnum:]_.-])(shred|truncate|unlink)([[:space:]]|$)'
+    'rsync[[:space:]].*--(delete|remove-source-files)'
+    '(^|[^[:alnum:]_.-])(ssh|scp|sftp)([[:space:]]|$)'                              # no hopping to other hosts
+    '(^|[^[:alnum:]_.-])(qsub|qdel|qalter|qrerun|qmove)([[:space:]]|$)'             # jobs must not bypass the gate
+    '\.ssh|authorized_keys|agent_gate'                                               # protect the gate itself
+)

@@ -1,0 +1,46 @@
+# Add this block to ~/.ssh/config on your local PC (WSL).
+#
+# IMPORTANT: put it ABOVE any "Host *" block. ssh uses the first value it finds
+# for each option, so a later "Host *" ControlPath would otherwise be ignored
+# here -- and, worse, an earlier one would be used.
+
+Host hpc-agent
+    # Your HPC login node and username (keep comments on their own lines;
+    # ssh_config does not reliably accept trailing comments).
+    HostName CHANGE_ME.hpc.example.edu
+    User CHANGE_ME
+
+    # Only ever offer the agent key, never your personal one (or anything in ssh-agent).
+    IdentityFile ~/.ssh/id_ed25519_hportalc_agent
+    IdentitiesOnly yes
+    IdentityAgent none
+
+    # Reuse one connection for many commands: fewer logins hitting the login node,
+    # and if your HPC needs 2FA you approve it once when you open the master.
+    #
+    # The socket name MUST be specific to this alias. If it were shared with your
+    # personal (unrestricted) alias, e.g. ~/.ssh/cm-%r@%h:%p, then `ssh hpc-agent`
+    # would quietly reuse your personal connection and bypass the gate entirely.
+    ControlMaster auto
+    ControlPath ~/.ssh/cm-hportalc-agent-%r@%h:%p
+    ControlPersist 4h
+
+    # No forwarding of any kind (the server-side "restrict" option enforces this too).
+    ForwardAgent no
+    ForwardX11 no
+    ClearAllForwardings yes
+    RequestTTY no
+
+    ServerAliveInterval 60
+    ServerAliveCountMax 3
+
+# Your normal, unrestricted access stays under a different alias and, if it uses
+# ControlMaster, a different ControlPath. The agent is denied from using it
+# (see local/claude/settings.json.example and the hpc_guard hook).
+#
+# Host hpc
+#     HostName CHANGE_ME.hpc.example.edu
+#     User CHANGE_ME
+#     IdentityFile ~/.ssh/id_ed25519
+#     ControlMaster auto
+#     ControlPath ~/.ssh/cm-personal-%r@%h:%p

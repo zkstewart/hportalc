@@ -1,0 +1,5 @@
+#!/bin/bash
+# mock qselect: prints the ids in $MOCK_STATE/live (queued/running jobs)
+echo "qselect $*" >> "$MOCK_STATE/calls.log"
+cat "$MOCK_STATE/live" 2>/dev/null
+exit 0

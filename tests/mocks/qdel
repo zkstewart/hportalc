@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "qdel $*" >> "$MOCK_STATE/calls.log"
+for id in "$@"; do sed -i "/^${id%%.*}\./d" "$MOCK_STATE/live"; done
