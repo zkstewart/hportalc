@@ -71,7 +71,7 @@ Use your personal alias here, not `hpc-agent`.
 
 ## 5. Claude Code settings and hook
 
-In the project where the agent will work (for example `~/github/mypipeline`):
+In the project where the agent will work (for example your pipeline's repository):
 
 1. Merge `local/claude/settings.json.example` into `.claude/settings.json`
    (or `.claude/settings.local.json` if you don't want it committed). Adjust the

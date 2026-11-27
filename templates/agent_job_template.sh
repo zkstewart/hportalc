@@ -19,7 +19,7 @@
 #   - no interactive (-I), held (-h), custom shell (-S), or disallowed #PBS options
 #   - note: qsub runs from ~/agent_jobs/logs/, so always `cd` to your explicit STEPDIR (do not rely on $PBS_O_WORKDIR)
 #
-# Resource notes for this HPC (from the human's template):
+# Resource notes for this HPC (example values; replace with your cluster's guidance):
 #   walltime limit 48h; ncpus <= ~20 queues fast, 24 is ok;
 #   mem <= ~120-160G queues fast, 220G is ok.
 #
@@ -30,10 +30,10 @@ set -euo pipefail
 ####
 
 # Inputs (read-only; never write here)
-UNITIGS=/scratch/<HPC_USER>/myproject/assembly/assembly.fasta
+INPUT=/scratch/CHANGE_ME_USER/CHANGE_ME_PROJECT/inputs/CHANGE_ME.fasta
 
 # Outputs: everything this job writes goes under WORKDIR
-WORKDIR=/scratch/<HPC_USER>/myproject/workdir
+WORKDIR=/scratch/CHANGE_ME_USER/CHANGE_ME_PROJECT/workdir
 STEPDIR="${WORKDIR}/CHANGE_ME_step"
 
 ####

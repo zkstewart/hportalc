@@ -52,6 +52,47 @@ version does not support `-no-del` or `-munge`, so set `RRSYNC_OPTS=()` —
 because an uploaded symlink in `logs/` could make PBS write job output outside
 `STAGE_DIR`. In that setup, tell the agent to upload with `rsync -rt` instead.
 
+### Installing `rrsync` when it is missing
+
+Many distributions ship rsync without its `rrsync` helper, so `rrsync` gives
+"command not found" even on a modern rsync. If your rsync is 3.2.4 or newer,
+install the matching `rrsync` (a short Python 3 script from the rsync source) yourself:
+
+1. Check what a non-login shell sees (forced commands don't load modules):
+
+   ```bash
+   env -i PATH=/usr/bin:/bin bash -c 'command -v rsync; rsync --version | head -1; python3 --version'
+   ```
+
+2. Download the `rrsync` matching that rsync version (here 3.2.7):
+
+   ```bash
+   curl -fL -o ~/.local/share/agent_gate/bin/rrsync https://raw.githubusercontent.com/RsyncProject/rsync/v3.2.7/support/rrsync
+   ```
+
+3. Read it, and make sure its `RSYNC = '…'` line matches the path from step 1:
+
+   ```bash
+   grep -n "^RSYNC =" ~/.local/share/agent_gate/bin/rrsync
+   ```
+
+4. Make it executable, and check that `-h` lists `-munge` and `-no-del`:
+
+   ```bash
+   chmod 700 ~/.local/share/agent_gate/bin/rrsync
+   ```
+
+   ```bash
+   ~/.local/share/agent_gate/bin/rrsync -h
+   ```
+
+5. In `agent_gate.conf`, set
+   `RRSYNC="$HPC_HOME/.local/share/agent_gate/bin/rrsync"` and keep
+   `RRSYNC_OPTS=(-no-del -munge)`.
+
+Re-running `install.sh` does not touch this file. It only replaces
+`agent_gate.sh` and `check_job_script.sh`.
+
 ## 3. Review the config
 
 ```bash
@@ -111,7 +152,7 @@ chmod 600 ~/.ssh/authorized_keys
 ## 5. Protect your data
 
 ```bash
-~/hportalc/hpc/protect_data.sh /scratch/<HPC_USER>/myproject/{assembly,hic,nanopore,reference}
+~/hportalc/hpc/protect_data.sh /scratch/<HPC_USER>/myproject/{reads,assembly,reference}
 ```
 
 That's a dry run. Re-run with `--apply` once the list looks right. Use `--undo`

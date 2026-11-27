@@ -157,9 +157,9 @@ Below are concrete bugs, security/safety gaps, workflow mismatches, and improvem
 - **`ControlPath` 108-byte limit (`local/ssh/config.example:25`):** `~/.ssh/cm-hportalc-agent-%r@%h:%p` can exceed Linux's 108-byte Unix socket path limit on long hostnames/usernames. Using `%C` (`~/.ssh/cm-hportalc-agent-%C`) avoids this.
 - **Preventing agent hangs when ControlMaster expires (`local/ssh/config.example`, `docs/local-setup.md`):** If the agent key has a passphrase or the HPC requires 2FA, and the 4h `ControlPersist` socket expires, the agent's `ssh hpc-agent ...` call will hang waiting for interactive input. Setting `BatchMode yes` in `Host hpc-agent` (and instructing the human to open the master with `ssh -o BatchMode=no -fN hpc-agent`) makes expired sessions fail fast with a clear message instead of hanging.
 - **Hardcoded personal/institutional details across example files:**
-  - `/home/<HPC_USER>/...` appears in `docs/hpc-setup.md`, `docs/local-setup.md`, `local/claude/settings.json.example`, `local/claude/hooks/hpc_guard.json.example`, `local/claude/CLAUDE.md.example`.
-  - PBS project code `#PBS -P CHANGE_ME` and `/scratch/<HPC_USER>/myproject/...` appear in `templates/agent_job_template.sh` and `docs/hpc-setup.md`.
-  - Cluster name `pbsserver` appears in `README.md` and `local/claude/CLAUDE.md.example`.
+  - The owner's home path (`/home/<user>/...`) appears in `docs/hpc-setup.md`, `docs/local-setup.md`, `local/claude/settings.json.example`, `local/claude/hooks/hpc_guard.json.example`, `local/claude/CLAUDE.md.example`.
+  - The owner's PBS project code (`#PBS -P ...`) and project scratch paths (`/scratch/<user>/<project>/...`) appear in `templates/agent_job_template.sh` and `docs/hpc-setup.md`.
+  - The cluster's server name (in example job IDs) appears in `README.md` and `local/claude/CLAUDE.md.example`.
   - If the repo will be public on GitHub, replace these with placeholders (`CHANGE_ME` / `<USER>` / `<REPO_DIR>`).
 - **Document `PBS_O_WORKDIR`:** `agent_gate.sh:184` runs `qsub` from `$STAGE_DIR/logs`, so `PBS_O_WORKDIR` is always `~/agent_jobs/logs`. Mention this in `CLAUDE.md.example` and `agent_job_template.sh` so the agent never assumes `PBS_O_WORKDIR` is `jobs/` or `WORKDIR`.
 - **Local `settings.json.example` defense-in-depth:** `deny` prevents `Edit`/`Write` on `~/.config/agent_gate/**` and `hportalc/**`, but `hpc_guard.py` does not block `Bash` commands from modifying those paths locally (note: the HPC enforces its own copy of `agent_gate.conf`, so this only affects the local pre-check).
@@ -209,6 +209,7 @@ Add regression tests covering the findings above:
 
 All actionable findings in Sections 1–3 and the regression tests in Section 5 have been implemented in the working tree for review via `git diff`, with two deliberate choices left to the repository owner:
 
-- **Personal/project identifiers** (`<HPC_USER>`, `CHANGE_ME`, `myproject`, `pbsserver`) in `templates/agent_job_template.sh` and docs were left intact so the user's personal workflow is not disrupted; scrub them before making the repository public.
+- **Personal/project identifiers** (username, PBS project code, project directory names, cluster name) in `templates/agent_job_template.sh` and docs were left intact so the user's personal workflow is not disrupted; scrub them before making the repository public.
 - **Container / separate-account isolation** (Section 4) is documented in `docs/threat-model.md` as an optional future step depending on HPC admin policies.
 
+> **Note (round 2):** the identifiers listed in 3.4 have since been replaced with placeholders, and the literal values have been removed from this document.

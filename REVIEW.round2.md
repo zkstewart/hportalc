@@ -98,8 +98,10 @@ implemented.
 - **Helper scripts uploaded outside `jobs/`** get content-only checks locally, and no
   checks on the HPC side. That's consistent with "the denylist is a speed bump". The
   real protection is still read-only inputs.
-- **Personal identifiers (3.4).** `zkstewart/hportalc` is currently **private**, so
-  this isn't urgent. Scrub them before making it public.
+- **Personal identifiers (3.4).** Done in a follow-up commit: usernames, the project
+  code, project paths and the cluster name are now placeholders (`CHANGE_ME`,
+  `<HPC_USER>`, `/path/to/hportalc`, `pbsserver`). Earlier commits still contain
+  them; publish a fresh history if the repo goes public.
 
 ## Still to verify on the real HPC (adds to `docs/rollout-plan.md`)
 

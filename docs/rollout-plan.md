@@ -47,14 +47,14 @@ Install per hpc-setup.md, then from your PC (not the agent):
 
 ## Stage 3: agent drives it, qsub on "ask"
 
-- [ ] Add settings, hook and CLAUDE.md to a scratch project (not mypipeline yet).
+- [ ] Add settings, hook and CLAUDE.md to a scratch project (not your real pipeline yet).
 - [ ] Ask the agent to run a small two-step job chain (`-W depend=afterok`).
 - [ ] Approve each `qsub`/`rsync` prompt; watch how often it polls and how it reacts to DENIED.
 - [ ] Review the audit log and submitted scripts afterwards.
 
 ## Stage 4: real pipeline
 
-- [ ] Point `READ_ROOTS` at the mypipeline work directory.
+- [ ] Point `READ_ROOTS` at your pipeline's work directory.
 - [ ] Run one pipeline stage with the agent, qsub still on "ask".
 - [ ] Only after several clean runs, consider moving `qsub` to "allow".
 
@@ -62,7 +62,16 @@ Install per hpc-setup.md, then from your PC (not the agent):
 
 - The output format of `qsub` (the gate takes the last line as the job ID) and `qselect`.
 - Whether job IDs in `qselect` output match the ones `qsub` prints (the gate
-  compares only the numeric part, so `1234.pbsserver` and `1234.pbsserver.hpc.edu` match).
+  compares only the numeric part, so `1234.pbsserver` and `1234.pbsserver.example.edu` match).
 - Whether array job IDs (`1234[]`) work with `qdel` and the ledger, if you enable arrays.
-- The `rrsync` version and whether it supports `-no-del`.
 - Whether the forced-command environment has `$USER` set and PBS on `PATH`.
+
+### Already verified on the target cluster (2026-11-27)
+
+- PBS version 2026.1 (`qstat --version`).
+- `qsub` exits cleanly and leaves no background process running.
+- A non-login shell sees `/usr/bin/rsync` 3.2.7 and Python 3.9.
+- `rrsync` was not installed. A copy from the rsync 3.2.7 source now lives in
+  `~/.local/share/agent_gate/bin/`, points at `/usr/bin/rsync`, and supports
+  `-munge`/`-no-del`, so the agent can upload with `rsync -av`.
+- `flock` is available, so the gate serialises submissions.

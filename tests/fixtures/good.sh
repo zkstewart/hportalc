@@ -3,7 +3,7 @@
 #PBS -l walltime=12:00:00
 #PBS -l mem=8G
 #PBS -l ncpus=4
-#PBS -P CHANGE_ME
+#PBS -P PROJ01
 #PBS -j oe
 set -euo pipefail
 # comments may say rm -rf safely
