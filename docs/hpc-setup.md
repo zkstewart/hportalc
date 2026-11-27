@@ -45,7 +45,9 @@ path in `agent_gate.conf` (`QSUB=/opt/pbs/bin/qsub` and so on). The same applies
 to `rrsync`. If your rsync is older than 3.2.4, `rrsync` may be a Perl script under
 `/usr/share/doc/rsync/scripts/`. If it isn't present at all, copy one into
 `~/.local/share/agent_gate/bin/` and point `RRSYNC` at it. Note that the old Perl
-version does not support `-no-del`, so set `RRSYNC_OPTS=()`.
+version does not support `-no-del` or `-munge`, so set `RRSYNC_OPTS=()` —
+`agent_gate.sh` still filters `--delete`/`--del`/`--remove-source-files` and
+`-L`/`-K` symlink-following flags itself before invoking `rrsync`.
 
 ## 3. Review the config
 
@@ -53,11 +55,17 @@ version does not support `-no-del`, so set `RRSYNC_OPTS=()`.
 nano ~/.config/agent_gate/agent_gate.conf
 ```
 
+- `STAGE_DIR`: defaults to `~/agent_jobs`. If you want a single working directory
+  on `/scratch` where the agent can both upload inputs/scripts and download job
+  outputs via `rsync`, point `STAGE_DIR` there (keeping `STATE_DIR` outside it,
+  e.g. `~/.agent_gate`).
 - `MAX_*`: match your HPC's limits and your own comfort level. The defaults
   follow the notes in your PBS template (48h, 24 cpus, 220G) and allow 5 jobs at once.
 - `READ_ROOTS`: add directories the agent should be able to `ls`/`tail`, such as
   the pipeline work directory. Leave out raw data directories unless needed.
-- `DENY_PATTERNS`: extend it if your pipeline has other dangerous commands.
+- `DENY_PATTERNS` / `ALLOWED_PBS_OPTS` / `ALLOWED_RESOURCES` / `REQUIRE_NOUNSET`:
+  adjust if your pipeline needs additional PBS options, queues (`ALLOWED_QUEUES`),
+  or resource keys.
 
 **Then copy this file to your PC** as `~/.config/agent_gate/agent_gate.conf`, so
 the local hook checks scripts against the same limits:

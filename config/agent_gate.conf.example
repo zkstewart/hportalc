@@ -19,6 +19,9 @@ HPC_HOME="__HPC_HOME__"
 
 # The only directory the agent can write to (via rsync). Job scripts go in
 # $STAGE_DIR/jobs, scheduler stdout/stderr default to $STAGE_DIR/logs.
+# If you want a single working directory on /scratch where the agent can upload
+# inputs, run jobs, and download outputs, point STAGE_DIR at that directory
+# (keeping STATE_DIR outside it, e.g. in $HPC_HOME/.agent_gate).
 STAGE_DIR="$HPC_HOME/agent_jobs"
 
 # Gate state: audit log, job ledger, copies of every submitted script.
@@ -42,8 +45,9 @@ QSUB="qsub"
 QSTAT="qstat"
 QDEL="qdel"
 QSELECT="qselect"
-RRSYNC="rrsync"             # restricted rsync; ships with rsync >= 3.2.4 (older: /usr/share/doc/rsync/scripts/rrsync)
-RRSYNC_OPTS=(-no-del)       # forbid --delete / --remove-source-files inside the staging dir
+RRSYNC="rrsync"                  # restricted rsync; ships with rsync >= 3.2.4 (older: /usr/share/doc/rsync/scripts/rrsync)
+RRSYNC_OPTS=(-no-del -munge)     # forbid --delete/--remove-source-files and munge symlinks inside STAGE_DIR
+                                 # (older Perl rrsync lacks these flags; set RRSYNC_OPTS=() -- agent_gate.sh still filters dangerous flags)
 
 # ---------------------------------------------------------------------------
 # Job policy (enforced by check_job_script.sh)
@@ -55,28 +59,52 @@ MAX_NCPUS=24
 MAX_MEM_GB=220
 MAX_ARRAY_SUBJOBS=0         # 0 = array jobs (#PBS -J) not allowed
 
+# Allowlisted #PBS option letters (anything else, e.g. -S, -I, -h, -z, -V, is rejected).
+# Add 'q' here and populate ALLOWED_QUEUES below if jobs need explicit queue selection.
+ALLOWED_PBS_OPTS=(N l P j o e W J)
+
+# Queues allowed in #PBS -q (only active when 'q' is in ALLOWED_PBS_OPTS or non-empty).
+ALLOWED_QUEUES=()
+
+# Allowlisted PBS resource keys in #PBS -l (unknown keys such as nodes/ppn/pmem/place are rejected).
+ALLOWED_RESOURCES=(walltime ncpus mem select mpiprocs ompthreads jobfs ngpus)
+
 # Directives allowed in -W. Anything else in -W is rejected.
 ALLOWED_W_DIRECTIVES=(depend)
+
+# Require `set -u` (or `set -euo pipefail` / `set -o nounset`) in job scripts so
+# unset variables like $NOT_A_REAL_VARIABLE abort immediately instead of expanding
+# to empty strings. (Around `conda activate`/`module load`, scripts can temporarily
+# bracket with `set +u` ... `set -u`.)
+REQUIRE_NOUNSET=1
+
+# Run `bash -n` to catch syntax errors before submission (1 = enabled, 0 = disabled).
+CHECK_BASH_SYNTAX=1
 
 # ---------------------------------------------------------------------------
 # Read limits for cat/head/tail (these run on the login node, so keep them small)
 # ---------------------------------------------------------------------------
-MAX_CAT_BYTES=1048576       # 1 MiB; use head/tail for anything bigger
+MAX_CAT_BYTES=1048576       # 1 MiB; also caps total bytes emitted by head/tail
 MAX_TAIL_LINES=2000
 
 # ---------------------------------------------------------------------------
-# Content denylist (extended regex, matched against non-comment lines)
+# Content denylist (POSIX extended regex, matched against non-comment lines
+# after joining backslash line continuations)
 # ---------------------------------------------------------------------------
 # A speed bump against accidents, NOT a security boundary: a determined script
 # can always obfuscate. Read-only permissions on your data are the real backstop
 # (see docs/threat-model.md).
+#
+# Note: `rm -f` is blocked along with `rm -r`/`-R`. For optional single-file
+# cleanup under `set -euo pipefail`, use `rm tmp.txt || true`, and put large
+# temporary intermediates in $TMPDIR / $PBS_JOBFS so PBS cleans them up on exit.
 DENY_PATTERNS=(
-    '(^|[^[:alnum:]_.-])rm[[:space:]]+(-[[:alnum:]]*[rRf]|--recursive|--force)'   # recursive/forced rm
-    '(^|[^[:alnum:]_.-])(chmod|chown|chgrp|setfacl|chattr)([[:space:]]|$)'         # could undo read-only protection
-    '(^|[^[:alnum:]_.-])find[[:space:]].*-delete'                                    # find ... -delete
-    '(^|[^[:alnum:]_.-])(shred|truncate|unlink)([[:space:]]|$)'
-    'rsync[[:space:]].*--(delete|remove-source-files)'
-    '(^|[^[:alnum:]_.-])(ssh|scp|sftp)([[:space:]]|$)'                              # no hopping to other hosts
-    '(^|[^[:alnum:]_.-])(qsub|qdel|qalter|qrerun|qmove)([[:space:]]|$)'             # jobs must not bypass the gate
-    '\.ssh|authorized_keys|agent_gate'                                               # protect the gate itself
+    '(^|[^[:alnum:]_.-])rm[[:space:]]+([^;|&]*[[:space:]])?(-[[:alnum:]]*[rRf]|--recursive|--force)([[:space:];|&]|$)'   # recursive/forced rm (any arg position)
+    '(^|[^[:alnum:]_.-])(chmod|chown|chgrp|setfacl|chattr)([[:space:];|&]|$)'                                             # could undo read-only protection
+    '(^|[^[:alnum:]_.-])find[[:space:]][^;|&]*(-delete([[:space:];|&]|$)|-exec(dir)?[[:space:]]+([^;|&]*[^[:alnum:]_.-])?rm([[:space:];|&]|$))'
+    '(^|[^[:alnum:]_.-])(shred|truncate|unlink)([[:space:];|&]|$)'
+    '(^|[^[:alnum:]_.-])rsync[[:space:]]+[^;|&]*--(del([[:space:];|&]|$)|delete|remove-source-files)'
+    '(^|[^[:alnum:]_.-])(ssh|scp|sftp)([[:space:];|&]|$)'                                                                 # no hopping to other hosts
+    '(^|[^[:alnum:]_.-])(qsub|qdel|qalter|qrerun|qmove)([[:space:];|&]|$)'                                                # jobs must not bypass the gate
+    '\.ssh|authorized_keys|agent_gate'                                                                                    # protect the gate itself
 )

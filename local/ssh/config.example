@@ -21,9 +21,15 @@ Host hpc-agent
     # The socket name MUST be specific to this alias. If it were shared with your
     # personal (unrestricted) alias, e.g. ~/.ssh/cm-%r@%h:%p, then `ssh hpc-agent`
     # would quietly reuse your personal connection and bypass the gate entirely.
+    # %C is a fixed-length hash of %l%h%p%r, avoiding Linux's 108-byte socket path limit.
     ControlMaster auto
-    ControlPath ~/.ssh/cm-hportalc-agent-%r@%h:%p
+    ControlPath ~/.ssh/cm-hportalc-agent-%C
     ControlPersist 4h
+
+    # Uncomment if your key has a passphrase or the HPC requires 2FA: makes the
+    # agent fail fast if the master socket expires instead of hanging for input.
+    # Open the master connection yourself with: ssh -o BatchMode=no -fN hpc-agent
+    # BatchMode yes
 
     # No forwarding of any kind (the server-side "restrict" option enforces this too).
     ForwardAgent no

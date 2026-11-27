@@ -10,6 +10,10 @@
 # against accidents, not against someone deliberately running chmod. That is
 # why the gate's denylist rejects job scripts that call chmod.
 #
+# Note: --apply removes write permission for everyone (a-w), while --undo only
+# restores owner write permission (u+w). If a shared directory previously had
+# group write (g+w), restore g+w manually after --undo.
+#
 # Usage:
 #   protect_data.sh DIR...           dry run: report what would change
 #   protect_data.sh --apply DIR...   remove write permission (a-w) recursively
@@ -24,15 +28,28 @@ mode=dry
 case "${1:-}" in
     --apply) mode=apply; shift ;;
     --undo)  mode=undo;  shift ;;
-    -h|--help|"") sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help|"") sed -n '2,25p' "$0"; exit 0 ;;
 esac
 [[ $# -ge 1 ]] || { echo "no directories given" >&2; exit 2; }
+
+STAGE_REAL=""
+STATE_REAL=""
+CONF="$HOME/.config/agent_gate/agent_gate.conf"
+if [[ -r "$CONF" ]]; then
+    # shellcheck source=/dev/null
+    source "$CONF" 2>/dev/null || true
+    [[ -n "${STAGE_DIR:-}" ]] && STAGE_REAL="$(readlink -m -- "$STAGE_DIR")"
+    [[ -n "${STATE_DIR:-}" ]] && STATE_REAL="$(readlink -m -- "$STATE_DIR")"
+fi
+USER_NAME="${USER:-$(id -un)}"
 
 for d in "$@"; do
     [[ -d "$d" ]] || { echo "not a directory: $d" >&2; exit 2; }
     real="$(readlink -f -- "$d")"
     case "$real" in
-        /|/home|/scratch|"$HOME") echo "refusing to operate on $real directly; name a data directory" >&2; exit 2 ;;
+        /|/home|/scratch|"$HOME"|"/scratch/$USER_NAME"|"$STAGE_REAL"|"$STATE_REAL")
+            echo "refusing to operate on $real directly; name a specific data directory" >&2
+            exit 2 ;;
     esac
     case "$mode" in
         dry)
@@ -43,6 +60,6 @@ for d in "$@"; do
             echo "$real: now read-only" ;;
         undo)
             chmod -R u+w -- "$real"
-            echo "$real: owner write restored" ;;
+            echo "$real: owner write restored (note: group write is not restored automatically)" ;;
     esac
 done

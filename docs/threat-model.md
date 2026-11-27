@@ -29,7 +29,10 @@ means that when someone authenticates **with that key**, sshd runs
 `agent_gate.sh` no matter what command was requested. The requested command is
 only passed in `$SSH_ORIGINAL_COMMAND`. `restrict` also disables port, agent and
 X11 forwarding and PTY allocation. The gate splits the request into words and
-never `eval`s it. Shell syntax such as `;`, `|`, `$( )` or quotes is rejected
+never `eval`s it. For `rsync`, the gate verifies `--server`, blocks destructive
+and symlink-following flags (`--delete*`, `--del`, `--remove-source-files`,
+`-L`/`-K`), and hands off to `rrsync -no-del -munge` rooted at `STAGE_DIR`. For
+all other commands, shell syntax such as `;`, `|`, `$( )` or quotes is rejected
 outright, so there is no way to chain an extra command onto an allowed one.
 
 Your normal key (a separate line in `authorized_keys`) is unaffected.
@@ -54,6 +57,11 @@ Your normal key (a separate line in `authorized_keys`) is unaffected.
      project user) that has read-only group access to your data. Then neither the
      gate nor jobs can touch your files or your keys. Ask your HPC admins whether
      this is possible.
+   - **container alternative:** if a separate account is not available, wrapping
+     job payloads in rootless Apptainer/Singularity (`--containall --no-home
+     --bind $WORKDIR:$WORKDIR --bind $INPUTS:$INPUTS:ro`) hides `~/.ssh`,
+     `~/.config/agent_gate`, and everything outside the explicitly bound paths
+     from compute jobs.
 
 3. **Read-only can be undone by you.** `chmod -R u+w` restores write access. The
    gate never runs `chmod`, and job scripts calling it are rejected, but see

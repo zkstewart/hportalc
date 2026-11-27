@@ -7,11 +7,14 @@ Runs before every Bash command Claude Code wants to execute. It:
      or touch SSH key material.
   2. Only allows remote access through the restricted alias (default "hpc-agent"),
      and only in plain forms that cannot swap in another key or socket
-     (no ssh options; no rsync -e/--rsh/--rsync-path).
-  3. Blocks scp/sftp (use rsync; the gate only accepts rsync).
+     (no ssh options, no user@ override; no rsync -e/--rsh/--rsync-path/-M/-L/-K
+     or RSYNC_RSH/RSYNC_CONNECT_PROG env vars).
+  3. Blocks scp/sftp/sshfs/mosh/autossh (use rsync; the gate only accepts rsync).
   4. Before an rsync upload to the alias, runs check_job_script.sh on every local
-     *.sh being uploaded, using the same agent_gate.conf as the HPC, so policy
-     problems surface before anything leaves the PC.
+     *.sh being uploaded (full PBS checks for jobs/ and agent_*.sh, content-only
+     checks for non-PBS helper scripts uploaded elsewhere), using the same
+     agent_gate.conf as the HPC, so policy problems surface before anything
+     leaves the PC.
 
 This is a convenience and a second layer. The real enforcement is agent_gate.sh
 on the HPC, which runs no matter what happens locally.
@@ -22,6 +25,7 @@ Claude so it can correct itself).
 Config: hpc_guard.json next to this file, or the path in $HPC_GUARD_CONFIG.
 """
 
+import glob
 import json
 import os
 import re
@@ -34,12 +38,44 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent.parent
 
 REMOTE_TOOLS = {"ssh", "scp", "sftp", "rsync", "sshfs", "mosh", "autossh"}
+REMOTE_RE = re.compile(r"\b(" + "|".join(sorted(REMOTE_TOOLS)) + r")\b")
 WRAPPERS = {"sudo", "command", "time", "nice", "nohup", "timeout", "stdbuf", "exec"}
 SHELLS = {"bash", "sh", "zsh", "dash", "eval", "xargs", "env", "parallel", "watch"}
+FORBIDDEN_ENV_VARS = {"RSYNC_RSH", "RSYNC_CONNECT_PROG"}
+
 SSH_OPTS_WITH_VALUE = set("BbcDEeFIiJLlmOoPpQRSWw")
-# rsync options that change how the remote end is reached.
-RSYNC_FORBIDDEN = re.compile(r"^(-e|--rsh(=.*)?|--rsync-path(=.*)?|-[A-Za-z]*e[A-Za-z]*)$")
-KEY_MATERIAL = re.compile(r"(\.ssh/|\bssh-add\b|\bssh-agent\b|\bssh-keygen\b|\bssh-copy-id\b)")
+
+# rsync long options that take a separate value argument when written without '='.
+RSYNC_LONG_OPTS_WITH_VAL = {
+    "--exclude", "--include", "--exclude-from", "--include-from", "--filter",
+    "--bwlimit", "--chmod", "--chown", "--compare-dest", "--copy-dest",
+    "--link-dest", "--files-from", "--log-file", "--log-file-format",
+    "--out-format", "--partial-dir", "--temp-dir", "--backup-dir", "--suffix",
+    "--iconv", "--max-size", "--min-size", "--modify-window", "--block-size",
+    "--timeout", "--contimeout", "--address", "--port", "--sockopts",
+    "--password-file", "--usermap", "--groupmap", "--remote-option", "--rsh",
+    "--rsync-path", "--config", "--dparam", "--info", "--debug", "--max-delete",
+    "--compress-choice", "--compress-level", "--skip-compress",
+    "--checksum-choice", "--checksum-seed", "--protocol", "--outbuf",
+    "--early-input", "--open-noatime",
+}
+RSYNC_SHORT_OPTS_WITH_VAL = set("efMTB")
+
+# rsync options that alter transport, remote server args, or follow symlinks.
+RSYNC_FORBIDDEN_LONG = re.compile(
+    r"^(--rsh(=.*)?|--rsync-path(=.*)?|--remote-option(=.*)?|"
+    r"--copy-links|--copy-unsafe-links|--keep-dirlinks)$"
+)
+RSYNC_FORBIDDEN_SHORT_CHARS = set("eLKM")
+
+KEY_MATERIAL = re.compile(
+    r"(\.ssh(/|\b)|\bssh-add\b|\bssh-agent\b|\bssh-keygen\b|\bssh-copy-id\b)"
+)
+
+
+def block(msg):
+    print(f"hpc_guard: BLOCKED: {msg}", file=sys.stderr)
+    sys.exit(2)
 
 
 def load_config():
@@ -49,38 +85,91 @@ def load_config():
         "allow_other_hosts": False,
         "gate_conf": str(Path.home() / ".config/agent_gate/agent_gate.conf"),
         "checker": str(REPO / "hpc/bin/check_job_script.sh"),
+        "job_name_prefix": "agent_",
     }
     if path.exists():
-        cfg.update(json.loads(path.read_text()))
+        try:
+            loaded = json.loads(path.read_text())
+            if not isinstance(loaded, dict):
+                raise ValueError("top-level JSON must be an object")
+            cfg.update(loaded)
+        except Exception as e:
+            block(f"invalid hpc_guard config {path}: {e}")
     return cfg
 
 
-def block(msg):
-    print(f"hpc_guard: BLOCKED: {msg}", file=sys.stderr)
-    sys.exit(2)
-
-
 def split_segments(command):
-    """Split a shell command into simple commands (lists of words)."""
-    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>")
+    """Split a shell command into simple commands (lists of words), including across newlines."""
+    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()<>\n")
+    lex.whitespace = " \t\r"
     lex.whitespace_split = True
     segments = [[]]
     for tok in lex:
-        if tok and set(tok) <= set(";&|()<>"):
+        if tok and set(tok) <= set(";&|()<>\n"):
             segments.append([])
         else:
             segments[-1].append(tok)
     return [s for s in segments if s]
 
 
+def skip_wrapper(name, words, i):
+    """Advance index past a wrapper command and its own options/arguments."""
+    i += 1
+    if name == "timeout":
+        while i < len(words) and words[i].startswith("-"):
+            w = words[i]
+            if w in {"-k", "-s", "--kill-after", "--signal"}:
+                i += 2
+            else:
+                i += 1
+        if i < len(words):
+            i += 1  # DURATION positional argument
+    elif name == "nice":
+        while i < len(words) and words[i].startswith("-"):
+            w = words[i]
+            if w in {"-n", "--adjustment"}:
+                i += 2
+            else:
+                i += 1
+    elif name == "sudo":
+        sudo_val_opts = {"-u", "-g", "-C", "-h", "-p", "-r", "-t", "-T", "-U", "-D", "-R"}
+        while i < len(words) and words[i].startswith("-"):
+            w = words[i]
+            if w == "--":
+                i += 1
+                break
+            if w in sudo_val_opts:
+                i += 2
+            else:
+                i += 1
+    elif name == "stdbuf":
+        while i < len(words) and words[i].startswith("-"):
+            w = words[i]
+            if w in {"-i", "-o", "-e", "--input", "--output", "--error"}:
+                i += 2
+            else:
+                i += 1
+    else:
+        while i < len(words) and words[i].startswith("-"):
+            w = words[i]
+            i += 1
+            if w == "--":
+                break
+    return i
+
+
 def program_and_args(words):
     i = 0
-    while i < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[i]):
-        i += 1  # VAR=value prefixes
-    while i < len(words) and os.path.basename(words[i]) in WRAPPERS:
-        i += 1
-        while i < len(words) and words[i].startswith("-"):
+    while i < len(words):
+        while i < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[i]):
+            var = words[i].split("=", 1)[0]
+            if var in FORBIDDEN_ENV_VARS:
+                block(f"setting {var} is not allowed; ~/.ssh/config already defines the connection")
             i += 1
+        if i < len(words) and os.path.basename(words[i]) in WRAPPERS:
+            i = skip_wrapper(os.path.basename(words[i]), words, i)
+            continue
+        break
     if i >= len(words):
         return None, []
     return os.path.basename(words[i]), words[i + 1:]
@@ -106,7 +195,7 @@ def ssh_target(args):
             return args[i + 1] if i + 1 < len(args) else None, True
         if a.startswith("-") and len(a) > 1:
             return None, True  # options present; caller decides
-        return a.split("@")[-1], False
+        return a, False
     return None, False
 
 
@@ -118,6 +207,9 @@ def check_ssh(args, cfg):
         i, host = 0, None
         while i < len(args):
             a = args[i]
+            if a == "--":
+                host = args[i + 1].split("@")[-1] if i + 1 < len(args) else None
+                break
             if a.startswith("-") and len(a) > 1:
                 if a[-1] in SSH_OPTS_WITH_VALUE and len(a) == 2:
                     i += 1
@@ -135,53 +227,127 @@ def check_ssh(args, cfg):
         if len(args) < 2:
             block(f"interactive sessions are not available; use 'ssh {alias} COMMAND' (try 'ssh {alias} help')")
         return
+    if target and target.split("@")[-1] == alias:
+        block(f"do not override the username on {alias}; use 'ssh {alias} COMMAND'")
     if not cfg["allow_other_hosts"]:
         block(f"remote access is only allowed via 'ssh {alias} COMMAND', not '{target}'")
 
 
-def check_rsync(args, cfg):
+def parse_rsync_args(args):
+    """Split rsync args into (options, positional), blocking forbidden options."""
+    opts = []
+    positional = []
+    i = 0
+    end_of_opts = False
+    while i < len(args):
+        a = args[i]
+        if end_of_opts or not a.startswith("-") or a == "-":
+            positional.append(a)
+            i += 1
+            continue
+        if a == "--":
+            end_of_opts = True
+            i += 1
+            continue
+        if a.startswith("--"):
+            if RSYNC_FORBIDDEN_LONG.match(a):
+                block(f"rsync option '{a}' is not allowed; ~/.ssh/config defines the connection and symlinks cannot be followed")
+            opts.append(a)
+            if "=" not in a and a in RSYNC_LONG_OPTS_WITH_VAL and i + 1 < len(args):
+                opts.append(args[i + 1])
+                i += 2
+                continue
+            i += 1
+            continue
+        # Short flag or bundle (e.g., -av, -e, -f, -T)
+        letters = a[1:]
+        if any(ch in RSYNC_FORBIDDEN_SHORT_CHARS for ch in letters):
+            block(f"rsync option '{a}' is not allowed (-e/-L/-K/-M are forbidden)")
+        opts.append(a)
+        if len(letters) == 1 and letters in RSYNC_SHORT_OPTS_WITH_VAL and i + 1 < len(args):
+            opts.append(args[i + 1])
+            i += 2
+            continue
+        i += 1
+    return opts, positional
+
+
+def expand_local_sources(sources, cwd):
+    """Expand local paths and shell globs relative to cwd."""
+    expanded = []
+    for src in sources:
+        s = os.path.expanduser(src)
+        if not os.path.isabs(s):
+            s = str(cwd / s)
+        if any(ch in s for ch in "*?["):
+            matches = sorted(glob.glob(s))
+            for m in matches:
+                expanded.append(Path(m))
+        else:
+            expanded.append(Path(s))
+    return expanded
+
+
+def check_rsync(args, cfg, cwd):
     alias = cfg["agent_alias"]
-    for a in args:
-        if RSYNC_FORBIDDEN.match(a):
-            block("rsync -e/--rsh/--rsync-path are not allowed; ~/.ssh/config already defines the connection")
-    positional = [a for a in args if not a.startswith("-")]
+    opts, positional = parse_rsync_args(args)
     hosts = {remote_host(p) for p in positional} - {None}
     if not hosts:
         return  # purely local rsync
     bad = hosts - {alias}
     if bad and not cfg["allow_other_hosts"]:
         block(f"rsync is only allowed to/from {alias}:, not {', '.join(sorted(bad))}")
+    for p in positional:
+        if remote_host(p) == alias and "@" in p.split(":", 1)[0]:
+            block(f"do not override the username on {alias}; use '{alias}:...'")
     if len(positional) < 2:
         return
     dest = positional[-1]
     if remote_host(dest) != alias:
-        return  # download; nothing to check
-    if any(a.startswith("--delete") or a == "--remove-source-files" for a in args):
-        block("rsync --delete/--remove-source-files are not allowed (the gate refuses them too)")
-    scripts = []
-    for src in positional[:-1]:
-        p = Path(os.path.expanduser(src))
+        return  # download; nothing further to check
+    if any(a == "--del" or a.startswith("--delete") or a == "--remove-source-files" for a in opts):
+        block("rsync --del/--delete/--remove-source-files are not allowed (the gate refuses them too)")
+
+    dest_path = dest.split(":", 1)[1].lstrip("/")
+    is_jobs_dest = (dest_path == "jobs" or dest_path.startswith("jobs/"))
+    job_prefix = cfg.get("job_name_prefix", "agent_")
+
+    full_scripts = []
+    helper_scripts = []
+    for p in expand_local_sources(positional[:-1], cwd):
+        candidates = []
         if p.is_file() and p.suffix == ".sh":
-            scripts.append(p)
+            candidates.append(p)
         elif p.is_dir():
-            scripts.extend(sorted(p.rglob("*.sh")))
-    run_checker(scripts, cfg)
+            candidates.extend(sorted(p.rglob("*.sh")))
+        for c in candidates:
+            if is_jobs_dest or c.name.startswith(job_prefix):
+                full_scripts.append(c)
+            else:
+                helper_scripts.append(c)
+
+    run_checker(full_scripts, cfg, content_only=False)
+    run_checker(helper_scripts, cfg, content_only=True)
 
 
-def run_checker(scripts, cfg):
+def run_checker(scripts, cfg, content_only=False):
     if not scripts:
         return
     conf = os.path.expanduser(cfg["gate_conf"])
     if not os.path.exists(conf):
         block(f"cannot pre-check job scripts: {conf} not found (copy the HPC's agent_gate.conf there)")
+    checker = os.path.expanduser(cfg["checker"])
+    cmd_base = [checker, "--config", conf]
+    if content_only:
+        cmd_base.append("--content-only")
     failures = []
     for s in scripts:
-        r = subprocess.run([os.path.expanduser(cfg["checker"]), "--config", conf, str(s)],
-                           capture_output=True, text=True)
+        r = subprocess.run(cmd_base + [str(s)], capture_output=True, text=True)
         if r.returncode != 0:
             failures.append(f"{s}:\n{r.stdout.strip() or r.stderr.strip()}")
     if failures:
-        block("job script(s) fail the HPC policy; fix before uploading:\n" + "\n".join(failures))
+        kind = "helper script(s)" if content_only else "job script(s)"
+        block(f"{kind} fail the HPC policy; fix before uploading:\n" + "\n".join(failures))
 
 
 def main():
@@ -199,12 +365,11 @@ def main():
     if KEY_MATERIAL.search(command):
         block("commands touching SSH keys, ~/.ssh or ssh-agent are reserved for the human")
 
-    mentions_remote = re.search(r"\b(ssh|scp|sftp|rsync|sshfs|mosh)\b", command)
-    if not mentions_remote:
+    if not REMOTE_RE.search(command) and not any(v in command for v in FORBIDDEN_ENV_VARS):
         return 0
 
-    # Remote tools hidden inside substitutions or nested shells cannot be checked reliably.
-    if "$(" in command or "`" in command:
+    # Remote tools hidden inside command substitutions cannot be checked reliably.
+    if re.search(r"(\$\(|`).*" + REMOTE_RE.pattern, command, re.DOTALL):
         block("run ssh/rsync as plain commands, not inside $(...) or backticks")
 
     try:
@@ -212,11 +377,18 @@ def main():
     except ValueError as e:
         block(f"could not parse command ({e}); simplify it")
 
+    cwd = Path.cwd()
     for words in segments:
         prog, args = program_and_args(words)
         if prog is None:
             continue
-        if prog in SHELLS and any(re.search(r"\b(ssh|scp|sftp|rsync)\b", w) for w in args):
+        if prog == "cd" and len(args) == 1 and not args[0].startswith("-"):
+            target_dir = Path(os.path.expanduser(args[0]))
+            cwd = target_dir if target_dir.is_absolute() else (cwd / target_dir)
+            continue
+        if prog in (REMOTE_TOOLS | SHELLS) and any("$(" in w or "`" in w for w in words):
+            block("run ssh/rsync as plain commands, not with $(...) or backticks")
+        if prog in SHELLS and any(REMOTE_RE.search(w) for w in args):
             block("run ssh/rsync directly, not through bash -c / eval / xargs / env")
         if prog not in REMOTE_TOOLS:
             continue
@@ -229,7 +401,7 @@ def main():
         if prog == "ssh":
             check_ssh(args, cfg)
         elif prog == "rsync":
-            check_rsync(args, cfg)
+            check_rsync(args, cfg, cwd)
     return 0
 
 

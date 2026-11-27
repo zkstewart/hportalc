@@ -22,8 +22,10 @@ Run `ssh hpc-agent help` to see the current list and limits.
    `/path/to/hportalc/templates/agent_job_template.sh`.
    - `#PBS -N agent_<short_step_name>` (the `agent_` prefix is required)
    - explicit `walltime`, `ncpus`, `mem`
+   - include `set -euo pipefail` (or `set -u`; bracket `conda activate`/`module load` with `set +u` ... `set -u` if needed)
    - leave `-o`/`-e` out (output lands in `~/agent_jobs/logs/`) or point them inside `~/agent_jobs/`
-   - write outputs only under the pipeline work directory
+   - always `cd` to your explicit step directory (`PBS_O_WORKDIR` is `~/agent_jobs/logs/`)
+   - write outputs only under the pipeline work directory (and large scratch intermediates under `$TMPDIR`/`$PBS_JOBFS`)
 2. Upload: `rsync -av hpc_jobs/agent_<name>.sh hpc-agent:jobs/`
    (the local hook validates the script first; fix any `REJECT:` lines)
 3. Optional dry run: `ssh hpc-agent check jobs/agent_<name>.sh`

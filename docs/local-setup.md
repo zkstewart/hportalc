@@ -35,7 +35,15 @@ master connection yourself in a terminal:
 ssh -fN hpc-agent
 ```
 
-It stays up for `ControlPersist` (4h) after the last use. Check or close it with:
+It stays up for `ControlPersist` (4h) after the last use. If you enable
+`BatchMode yes` in `Host hpc-agent` (recommended so the agent fails fast instead
+of hanging when the master connection expires), open the master with:
+
+```bash
+ssh -o BatchMode=no -fN hpc-agent
+```
+
+Check or close it with:
 
 ```bash
 ssh -O check hpc-agent

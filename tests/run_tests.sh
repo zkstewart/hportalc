@@ -32,6 +32,7 @@ mkdir -p "$HOME/agent_jobs/jobs" "$HOME/workdir" "$HOME/secret"
 echo "result line" > "$HOME/workdir/result.txt"
 echo "top secret" > "$HOME/secret/data.txt"
 head -c 2000000 /dev/zero > "$HOME/workdir/big.bin"
+printf '%2000000s\n' '' | tr ' ' 'A' > "$HOME/workdir/longline.txt"
 
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); printf '  \033[32mPASS\033[0m %s\n' "$1"; }
@@ -39,14 +40,18 @@ bad() { fail=$((fail + 1)); printf '  \033[31mFAIL\033[0m %s\n%s\n' "$1" "${2:-}
 
 # ---------------------------------------------------------------------------
 echo "check_job_script.sh"
-expect_check() {   # expect_check ok|reject FIXTURE [pattern]
-    local want="$1" f="$TESTS/fixtures/$2" pat="${3:-}" out rc
-    out="$("$CHECKER" --config "$CONF" "$f" 2>&1)"; rc=$?
+expect_check_path() {   # expect_check_path ok|reject PATH [pattern] [extra_checker_args...]
+    local want="$1" f="$2" pat="${3:-}"; shift 2; (( $# )) && shift
+    local out rc label
+    label="$(basename "$f")"
+    out="$("$CHECKER" --config "$CONF" "$@" "$f" 2>&1)"; rc=$?
     if [[ "$want" == ok && $rc -eq 0 ]] || [[ "$want" == reject && $rc -eq 1 ]]; then
-        if [[ -z "$pat" ]] || grep -q -- "$pat" <<< "$out"; then ok "$2 -> $want"; return; fi
+        if [[ -z "$pat" ]] || grep -q -- "$pat" <<< "$out"; then ok "$label -> $want"; return; fi
     fi
-    bad "$2 -> expected $want${pat:+ matching '$pat'} (rc=$rc)" "$out"
+    bad "$label -> expected $want${pat:+ matching '$pat'} (rc=$rc)" "$out"
 }
+expect_check() { expect_check_path "$1" "$TESTS/fixtures/$2" "${3:-}"; }
+
 expect_check ok     good.sh            "ncpus=4"
 expect_check ok     select_ok.sh       "ncpus=8 mem=32.0G walltime=2.00h"
 expect_check reject too_many_cpus.sh   "ncpus=64 exceeds"
@@ -65,6 +70,186 @@ expect_check reject output_outside.sh  "must be inside"
 expect_check reject interactive.sh     "interactive jobs"
 expect_check reject w_block.sh         "-W block is not allowed"
 
+# Regression tests for hardened check_job_script.sh
+mkdir -p "$T/dyn"
+
+cat > "$T/dyn/bundled_vi.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_vi
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+#PBS -VI
+set -euo pipefail
+echo hi
+EOF
+expect_check_path reject "$T/dyn/bundled_vi.sh" "not allowed"
+
+cat > "$T/dyn/quoted_out.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_qout
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+#PBS -o "/etc/evil.log"
+set -euo pipefail
+echo hi
+EOF
+expect_check_path reject "$T/dyn/quoted_out.sh" "quotes"
+
+cat > "$T/dyn/custom_shell.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_sh
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+#PBS -S /usr/bin/python3
+set -euo pipefail
+echo hi
+EOF
+expect_check_path reject "$T/dyn/custom_shell.sh" "custom job shell"
+
+cat > "$T/dyn/w_comma_bypass.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_wcomma
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+#PBS -W depend=afterok:1001,block=true
+set -euo pipefail
+echo hi
+EOF
+expect_check_path reject "$T/dyn/w_comma_bypass.sh" "-W block is not allowed"
+
+cat > "$T/dyn/w_depend_ok.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_wdep
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+#PBS -W depend=afterok:1001.pbsserver:1002.pbsserver
+set -euo pipefail
+echo hi
+EOF
+expect_check_path ok "$T/dyn/w_depend_ok.sh" "ncpus=1"
+
+cat > "$T/dyn/unknown_res.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_nodes
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G,nodes=10:ppn=32
+set -euo pipefail
+echo hi
+EOF
+expect_check_path reject "$T/dyn/unknown_res.sh" "resource 'nodes' is not allowed"
+
+cat > "$T/dyn/multichunk_select_too_big.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_mchunk
+#PBS -l walltime=1:00:00,select=1:ncpus=4:mem=8G:mpiprocs=1+10:ncpus=4:mem=8G
+set -euo pipefail
+echo hi
+EOF
+expect_check_path reject "$T/dyn/multichunk_select_too_big.sh" "ncpus=44 exceeds"
+
+cat > "$T/dyn/bare_select_too_big.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_bareselect
+#PBS -l walltime=1:00:00,mem=8G,select=100
+set -euo pipefail
+echo hi
+EOF
+expect_check_path reject "$T/dyn/bare_select_too_big.sh" "ncpus=100 exceeds"
+
+cat > "$T/dyn/array_one.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_arr1
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+#PBS -J 1-1
+set -euo pipefail
+echo hi
+EOF
+expect_check_path reject "$T/dyn/array_one.sh" "array jobs"
+
+cat > "$T/dyn/array_octal.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_arroct
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+#PBS -J 08-10
+set -euo pipefail
+echo hi
+EOF
+expect_check_path reject "$T/dyn/array_octal.sh" "array jobs"
+
+cat > "$T/dyn/missing_nounset.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_nounset
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+echo "$SOME_VAR"
+EOF
+expect_check_path reject "$T/dyn/missing_nounset.sh" "missing 'set -u'"
+
+cat > "$T/dyn/rm_v_rf.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_rmv
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+set -euo pipefail
+rm -v -rf "$WORKDIR"
+EOF
+expect_check_path reject "$T/dyn/rm_v_rf.sh" "denied pattern"
+
+cat > "$T/dyn/rm_cont.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_rmcont
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+set -euo pipefail
+rm \
+  -rf "$WORKDIR"
+EOF
+expect_check_path reject "$T/dyn/rm_cont.sh" "denied pattern"
+
+cat > "$T/dyn/find_exec_rm.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_findexec
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+set -euo pipefail
+find /tmp/x -type f -exec rm {} +
+EOF
+expect_check_path reject "$T/dyn/find_exec_rm.sh" "denied pattern"
+
+cat > "$T/dyn/rsync_del_short.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_rsyncdel
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+set -euo pipefail
+rsync -a --del src/ dst/
+EOF
+expect_check_path reject "$T/dyn/rsync_del_short.sh" "denied pattern"
+
+printf '#!/bin/bash\r\n#PBS -N agent_crlf\r\n#PBS -l walltime=1:00:00,ncpus=1,mem=4G\r\nset -euo pipefail\r\necho hi\r\n' > "$T/dyn/crlf.sh"
+expect_check_path reject "$T/dyn/crlf.sh" "CRLF"
+
+cat > "$T/dyn/bad_syntax.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_syn
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+set -euo pipefail
+if true; then
+  echo broken
+EOF
+expect_check_path reject "$T/dyn/bad_syntax.sh" "syntax error"
+
+cat > "$T/dyn/walltime_half_over.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_wt485
+#PBS -l walltime=48:30:00,ncpus=1,mem=4G
+set -euo pipefail
+echo hi
+EOF
+expect_check_path reject "$T/dyn/walltime_half_over.sh" "walltime 48.5h exceeds"
+
+cat > "$T/dyn/helper_ok.sh" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+samtools index "$1"
+EOF
+expect_check_path ok "$T/dyn/helper_ok.sh" "content-only checks passed" --content-only
+
+cat > "$T/dyn/helper_bad.sh" <<'EOF'
+#!/bin/bash
+rm -rf /scratch/data
+EOF
+expect_check_path reject "$T/dyn/helper_bad.sh" "denied pattern" --content-only
+
 # ---------------------------------------------------------------------------
 echo "agent_gate.sh"
 cp "$TESTS"/fixtures/*.sh "$HOME/agent_jobs/jobs/"
@@ -80,6 +265,7 @@ expect_gate() {   # expect_gate allow|deny "COMMAND" [pattern]
 }
 
 expect_gate deny  ""                                   "interactive shells"
+expect_gate deny  "   "                                "interactive shells"
 expect_gate allow "help"                               "allowed commands"
 expect_gate deny  "bash"                               "not an allowed command"
 expect_gate deny  "rm -rf /"                           "not an allowed command"
@@ -89,10 +275,20 @@ expect_gate deny  "qstat | grep x"                     "shell syntax"
 expect_gate deny  "ls jobs/*.sh"                       "shell syntax"
 expect_gate deny  $'help\nid'                          "multi-line"
 
-# rsync goes to rrsync, rooted at the staging dir
+# Unset SSH_CLIENT must not crash under set -u
+out="$(env -u SSH_CLIENT SSH_ORIGINAL_COMMAND="help" "$GATE" 2>&1)"; rc=$?
+[[ $rc -eq 0 ]] && grep -q "allowed commands" <<< "$out" \
+    && ok "unset SSH_CLIENT handled cleanly" || bad "unset SSH_CLIENT (rc=$rc)" "$out"
+
+# rsync goes to rrsync, rooted at the staging dir, with server-side flag checks
 expect_gate allow "rsync --server -vlogDtpre.iLsfxCIvu . jobs/"
-grep -q "rrsync -no-del $HOME/agent_jobs" "$MOCK_STATE/calls.log" && ok "rrsync rooted at staging dir with -no-del" || bad "rrsync call" "$(cat "$MOCK_STATE/calls.log")"
+grep -q "rrsync -no-del -munge $HOME/agent_jobs" "$MOCK_STATE/calls.log" \
+    && ok "rrsync rooted at staging dir with -no-del -munge" || bad "rrsync call" "$(cat "$MOCK_STATE/calls.log")"
 expect_gate deny  "rsync -av /etc ."                   "only rsync transfers"
+expect_gate deny  "rsync --server --delete -vlogDtpre.iLsfxCIvu . jobs/" "delete/remove"
+expect_gate deny  "rsync --server --del -vlogDtpre.iLsfxCIvu . jobs/"    "delete/remove"
+expect_gate deny  "rsync --server --sender -vLogDtpre.iLsfxCIvu . jobs/" "symlink-following"
+expect_gate deny  "rsync --server -vKogDtpre.iLsfxCIvu . jobs/"          "symlink-following"
 
 # check / qsub
 expect_gate allow "check jobs/good.sh"                 "OK: name=agent_good"
@@ -106,7 +302,8 @@ expect_gate deny  "qsub -l ncpus=64 jobs/good.sh"      "usage: qsub"
 expect_gate deny  "qsub -I"                            "usage: qsub"
 expect_gate deny  "qsub -W block=true jobs/good.sh"    "only '-W depend"
 expect_gate allow "qsub jobs/good.sh"                  "^1001.mockpbs$"
-grep -q "qsub $HOME/agent_jobs/jobs/good.sh" "$MOCK_STATE/calls.log" && ok "qsub got absolute script path" || bad "qsub args" "$(cat "$MOCK_STATE/calls.log")"
+grep -q "qsub $HOME/.agent_gate/submitted/pending\..*\.sh" "$MOCK_STATE/calls.log" \
+    && ok "qsub submitted immutable snapshot (no TOCTOU)" || bad "qsub snapshot args" "$(cat "$MOCK_STATE/calls.log")"
 expect_gate allow "qsub -W depend=afterok:1001.mockpbs jobs/select_ok.sh" "^1002.mockpbs$"
 grep -q "qsub -W depend=afterok:1001.mockpbs" "$MOCK_STATE/calls.log" && ok "dependency passed through" || bad "dependency" "$(cat "$MOCK_STATE/calls.log")"
 [[ -f "$HOME/.agent_gate/submitted/1001.mockpbs.sh" ]] && ok "submitted script snapshot kept" || bad "snapshot missing" "$(ls -la "$HOME/.agent_gate/submitted")"
@@ -127,6 +324,9 @@ rm "$MOCK_STATE/qsub_fail"
 # qstat
 expect_gate allow "qstat -f 1001.mockpbs"              "mock qstat output for: -f 1001.mockpbs"
 expect_gate allow "qstat -u tester"
+expect_gate deny  "qstat -f"                           "requires a job ID or -u USER"
+expect_gate deny  "qstat -x"                           "requires a job ID or -u USER"
+expect_gate deny  "qstat @other_server"                "unsupported qstat argument"
 
 # read commands
 expect_gate allow "ls -l logs"
@@ -135,9 +335,12 @@ expect_gate deny  "ls $HOME/secret"                    "outside the read roots"
 expect_gate deny  "ls /"                               "outside the read roots"
 expect_gate deny  "ls -R ."                            "not allowed"
 expect_gate allow "tail -n 5 $HOME/workdir/result.txt" "result line"
+expect_gate allow "tail -n 08 $HOME/workdir/result.txt" "result line"
 expect_gate allow "head -n5 $HOME/workdir/result.txt"  "result line"
 expect_gate deny  "tail -n 999999 $HOME/workdir/result.txt" "-n must be"
 expect_gate deny  "tail -f $HOME/workdir/result.txt"   "only -n N"
+long_bytes="$(gate "head -n 1 $HOME/workdir/longline.txt" | wc -c)"
+(( long_bytes <= 1048576 )) && ok "head caps output bytes ($long_bytes <= 1048576)" || bad "head byte cap exceeded ($long_bytes)"
 expect_gate deny  "cat $HOME/secret/data.txt"          "outside the read roots"
 expect_gate deny  "cat jobs/sneaky.sh"                 "outside the read roots"
 expect_gate deny  "cat ../.agent_gate/ledger.tsv"      "outside the read roots"
@@ -156,9 +359,11 @@ mv "$CONF.bak" "$CONF"
 
 # ---------------------------------------------------------------------------
 echo "hpc_guard.py"
-mkdir -p "$T/proj/hpc_jobs"
+mkdir -p "$T/proj/hpc_jobs" "$T/proj/scripts"
 cp "$TESTS/fixtures/good.sh" "$T/proj/hpc_jobs/agent_good.sh"
 cp "$TESTS/fixtures/rm_rf.sh" "$T/proj/hpc_jobs/agent_rm.sh"
+cp "$T/dyn/helper_ok.sh" "$T/proj/scripts/helper_ok.sh"
+cp "$T/dyn/helper_bad.sh" "$T/proj/scripts/helper_bad.sh"
 cat > "$T/guard.json" <<EOF
 {"agent_alias": "hpc-agent", "allow_other_hosts": false, "gate_conf": "$CONF", "checker": "$CHECKER"}
 EOF
@@ -168,35 +373,54 @@ expect_hook() {   # expect_hook allow|block "COMMAND" [pattern]
     local want="$1" cmd="$2" pat="${3:-}" out rc
     out="$(cd "$T/proj" && python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$cmd" | python3 "$HOOK" 2>&1)"; rc=$?
     if [[ "$want" == allow && $rc -eq 0 ]] || [[ "$want" == block && $rc -eq 2 ]]; then
-        if [[ -z "$pat" ]] || grep -q -- "$pat" <<< "$out"; then ok "$want: $cmd"; return; fi
+        if [[ -z "$pat" ]] || grep -q -- "$pat" <<< "$out"; then ok "$want: ${cmd//$'\n'/\\n}"; return; fi
     fi
-    bad "expected $want: $cmd${pat:+ matching '$pat'} (rc=$rc)" "$out"
+    bad "expected $want: ${cmd//$'\n'/\\n}${pat:+ matching '$pat'} (rc=$rc)" "$out"
 }
 
 expect_hook allow "ls -la"
 expect_hook allow "git status && echo done"
+expect_hook allow 'git commit -m "update ssh docs $(date)"'
 expect_hook allow "ssh hpc-agent qstat -f 1234.pbsserver"
 expect_hook allow "ssh hpc-agent help"
 expect_hook allow "rsync -av hpc_jobs/agent_good.sh hpc-agent:jobs/"
 expect_hook allow "rsync -av hpc-agent:logs/ hpc_logs/"
 expect_hook allow "rsync -av src/ dst/"
+expect_hook allow "rsync -av --exclude foo:bar src/ dst/"
+expect_hook allow "rsync -av scripts/helper_ok.sh hpc-agent:scripts/"
+expect_hook block "rsync -av scripts/helper_bad.sh hpc-agent:scripts/" "fail the HPC policy"
 expect_hook block "rsync -av hpc_jobs/agent_rm.sh hpc-agent:jobs/"     "fail the HPC policy"
+expect_hook block "rsync -av hpc_jobs/agent_rm.sh hpc-agent:jobs/ --exclude '*.bak'" "fail the HPC policy"
+expect_hook block "rsync -av hpc_jobs/*.sh hpc-agent:jobs/"            "agent_rm.sh"
+expect_hook block "cd hpc_jobs && rsync -av agent_rm.sh hpc-agent:jobs/" "fail the HPC policy"
 expect_hook block "rsync -av hpc_jobs/ hpc-agent:jobs/"                "agent_rm.sh"
 expect_hook block "rsync -av --delete hpc_jobs/agent_good.sh hpc-agent:jobs/" "--delete"
+expect_hook block "rsync -av --del hpc_jobs/agent_good.sh hpc-agent:jobs/" "--del"
+expect_hook block "rsync -avL hpc-agent:jobs/ ./"                      "not allowed"
+expect_hook block "rsync -M--delete hpc_jobs/agent_good.sh hpc-agent:jobs/" "not allowed"
+expect_hook block "RSYNC_RSH='ssh hpc' rsync -av hpc_jobs/agent_good.sh hpc-agent:jobs/" "RSYNC_RSH"
 expect_hook block "rsync -e 'ssh -i ~/.ssh/id_ed25519' x hpc-agent:jobs/" ""
 expect_hook block "rsync -av x hpc:jobs/"                              "only allowed to/from hpc-agent"
 expect_hook block "ssh hpc ls"                                         "only allowed via"
+expect_hook block "ssh root@hpc-agent help"                            "override the username"
 expect_hook block "ssh user@login.hpc.edu qsub x.sh"                   "only allowed via"
 expect_hook block "ssh -o ControlPath=/tmp/x hpc-agent help"           "options are not allowed"
 expect_hook block "ssh -i key hpc-agent help"                          "options are not allowed"
 expect_hook block "ssh hpc-agent"                                      "interactive sessions"
 expect_hook block "scp x.sh hpc-agent:jobs/"                           "use 'rsync"
+expect_hook block "autossh hpc"                                        "not allowed"
 expect_hook block "cat ~/.ssh/id_ed25519"                              "SSH keys"
+expect_hook block "ls -la ~/.ssh"                                      "SSH keys"
 expect_hook block "ssh-add -l"                                         "SSH keys"
 expect_hook block 'bash -c "ssh hpc ls"'                               "directly"
 expect_hook block 'echo $(ssh hpc ls)'                                 "plain commands"
 expect_hook block "echo hi; ssh hpc rm -rf /data"                      "only allowed via"
+expect_hook block $'echo hi\nssh hpc rm -rf /data'                     "only allowed via"
+expect_hook block $'cd hpc_jobs\nrsync -av agent_rm.sh hpc-agent:jobs/' "fail the HPC policy"
 expect_hook block "VAR=1 ssh hpc ls"                                   "only allowed via"
+expect_hook block "timeout 10 ssh hpc ls"                              "only allowed via"
+expect_hook block "nice -n 5 ssh hpc ls"                               "only allowed via"
+expect_hook block "sudo -u root ssh hpc ls"                            "only allowed via"
 
 # ---------------------------------------------------------------------------
 echo

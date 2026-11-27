@@ -1,7 +1,7 @@
 # hportalc
 
-A guarded doorway between an AI coding agent (Claude Code) on a local PC and a
-PBS-managed HPC.
+A guarded doorway between a local AI coding agent (with ready-made hooks for
+Claude Code; the HPC side is agent-agnostic) and a PBS-managed HPC.
 
 It lets the agent **upload job scripts, submit them, monitor them and read their
 logs**, while making it hard to:
@@ -20,7 +20,7 @@ logs**, while making it hard to:
  ┌──────────────────────────────┐                     ┌──────────────────────────────────────┐
  │ Claude Code                  │                     │ sshd                                 │
  │  ├─ permission rules         │   ssh hpc-agent …   │  └─ authorized_keys: this key may    │
- │  │   (settings.json)         │ ──────────────────▶ │     ONLY run agent_gate.sh           │
+ │  │   (settings.json)         │ ──────────────────> │     ONLY run agent_gate.sh           │
  │  └─ hpc_guard.py hook        │   (dedicated key,   │         │                            │
  │      checks every Bash cmd,  │    own socket)      │         ▼                            │
  │      pre-checks job scripts  │                     │  agent_gate.sh  (allowlist)          │

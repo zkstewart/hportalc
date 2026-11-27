@@ -30,13 +30,24 @@ die_config() { echo "agent_gate: configuration error: $1" >&2; exit 2; }
 source "$CONF"
 : "${STAGE_DIR:?}" "${STATE_DIR:?}" "${QSUB:?}" "${QSTAT:?}" "${QDEL:?}" "${QSELECT:?}" "${RRSYNC:?}"
 : "${MAX_ACTIVE_JOBS:?}" "${MAX_CAT_BYTES:?}" "${MAX_TAIL_LINES:?}" "${JOB_NAME_PREFIX:?}"
-declare -p RRSYNC_OPTS >/dev/null 2>&1 || RRSYNC_OPTS=(-no-del)
+declare -p RRSYNC_OPTS >/dev/null 2>&1 || RRSYNC_OPTS=(-no-del -munge)
 declare -p READ_ROOTS >/dev/null 2>&1 || READ_ROOTS=()
 
-STAGE_DIR="$(readlink -f "$STAGE_DIR")"
-STATE_DIR="$(readlink -m "$STATE_DIR")"
-[[ "$STATE_DIR" != "$STAGE_DIR" && "$STATE_DIR" != "$STAGE_DIR"/* ]] \
-    || die_config "STATE_DIR must not be inside STAGE_DIR"
+STAGE_DIR="$(readlink -m -- "$STAGE_DIR")" || die_config "cannot resolve STAGE_DIR"
+STATE_DIR="$(readlink -m -- "$STATE_DIR")" || die_config "cannot resolve STATE_DIR"
+HOME_REAL="$(readlink -m -- "$HOME")"
+CONF_REAL="$(readlink -m -- "$CONF")"
+SSH_REAL="$(readlink -m -- "$HOME/.ssh")"
+
+[[ -n "$STAGE_DIR" && "$STAGE_DIR" != "/" && "$STAGE_DIR" != "$HOME_REAL" ]] \
+    || die_config "STAGE_DIR must be a dedicated subdirectory (not / or \$HOME)"
+
+is_under() { [[ "$1" == "$2" || "$1" == "$2"/* ]]; }
+! is_under "$STATE_DIR" "$STAGE_DIR" || die_config "STATE_DIR must not be inside STAGE_DIR"
+! is_under "$CONF_REAL" "$STAGE_DIR" || die_config "agent_gate.conf must not be inside STAGE_DIR"
+! is_under "$SELF_DIR" "$STAGE_DIR"  || die_config "gate binaries must not be inside STAGE_DIR"
+! is_under "$SSH_REAL" "$STAGE_DIR"  || die_config "~/.ssh must not be inside STAGE_DIR"
+
 mkdir -p "$STATE_DIR/submitted" "$STAGE_DIR/jobs" "$STAGE_DIR/logs" || die_config "cannot create directories"
 
 AUDIT_LOG="$STATE_DIR/gate.log"
@@ -47,8 +58,13 @@ touch "$LEDGER"
 # Helpers
 # ---------------------------------------------------------------------------
 audit() {   # audit DECISION [detail]
-    local client="${SSH_CLIENT%% *}"
-    printf '%s\t%s\t%s\t%q\t%s\n' "$(date -Is)" "${client:-local}" "$1" "$CMD" "${2:-}" >> "$AUDIT_LOG"
+    local client="${SSH_CLIENT:-}"
+    client="${client%% *}"
+    local detail="${2:-}"
+    detail="${detail//$'\r'/ }"
+    detail="${detail//$'\n'/ }"
+    detail="${detail//$'\t'/ }"
+    printf '%s\t%s\t%s\t%q\t%s\n' "$(date -Is)" "${client:-local}" "$1" "$CMD" "$detail" >> "$AUDIT_LOG"
 }
 
 deny() {
@@ -88,14 +104,39 @@ ledger_has() {   # ledger_has JOBID
 }
 
 active_agent_jobs() {   # count gate-submitted jobs still known to the scheduler (queued/running/held)
-    local live
+    local live filtered
     live="$("$QSELECT" -u "${USER:-$(id -un)}" 2>/dev/null)" || { echo "?"; return; }
-    [[ -n "$live" ]] || { echo 0; return; }
-    cut -f2 "$LEDGER" | sed 's/\..*//' | sort -u \
-        | grep -cxF -f <(printf '%s\n' "$live" | sed 's/\..*//') || true
+    filtered="$(printf '%s\n' "$live" | sed 's/\..*//' | grep -v '^[[:space:]]*$')"
+    [[ -n "$filtered" ]] || { echo 0; return; }
+    cut -f2 "$LEDGER" | sed 's/\..*//' | grep -v '^[[:space:]]*$' | sort -u \
+        | grep -cxF -f <(printf '%s\n' "$filtered") || true
 }
 
 is_job_id() { [[ "$1" =~ ^[0-9]+(\[[0-9]*\])?(\.[A-Za-z0-9.-]+)?$ ]]; }
+
+check_rsync_server_args() {
+    # Defense-in-depth before exec'ing rrsync: block destructive or symlink-escaping
+    # flags even if older Perl rrsync is used with RRSYNC_OPTS=().
+    local a short
+    for a in "$@"; do
+        # In `rsync --server [flags] . <paths>`, `.` or `--` ends the option list.
+        [[ "$a" == "." || "$a" == "--" ]] && break
+        case "$a" in
+            --delete|--delete-*|--del|--remove-source-files)
+                deny "rsync delete/remove options are not allowed ($a)" ;;
+            --copy-links|--copy-unsafe-links|--keep-dirlinks)
+                deny "rsync symlink-following options are not allowed ($a)" ;;
+            --*)
+                continue ;;
+            -*)
+                # Strip protocol capability suffix `e.<caps>` before inspecting short flags.
+                short="${a%%e.*}"
+                if [[ "$short" == *L* || "$short" == *K* ]]; then
+                    deny "rsync symlink-following short flags (-L/-K) are not allowed ($a)"
+                fi ;;
+        esac
+    done
+}
 
 # ---------------------------------------------------------------------------
 # Parse the request
@@ -103,7 +144,9 @@ is_job_id() { [[ "$1" =~ ^[0-9]+(\[[0-9]*\])?(\.[A-Za-z0-9.-]+)?$ ]]; }
 [[ -n "$CMD" ]] || deny "interactive shells are not available; pass a command (try 'help')"
 [[ "$CMD" != *$'\n'* && "$CMD" != *$'\r'* ]] || deny "multi-line commands are not allowed"
 
+ARGV=()
 read -r -a ARGV <<< "$CMD"
+(( ${#ARGV[@]} > 0 )) || deny "interactive shells are not available; pass a command (try 'help')"
 VERB="${ARGV[0]}"
 ARGS=("${ARGV[@]:1}")
 
@@ -111,7 +154,8 @@ ARGS=("${ARGV[@]:1}")
 # rrsync, so it is handed over before the metacharacter check below.
 if [[ "$VERB" == rsync ]]; then
     [[ "${ARGS[0]:-}" == --server ]] || deny "only rsync transfers are allowed (rsync ... hpc-agent:jobs/)"
-    allow_exec "$RRSYNC" "${RRSYNC_OPTS[@]}" "$STAGE_DIR"
+    check_rsync_server_args ${ARGS[@]+"${ARGS[@]}"}
+    allow_exec "$RRSYNC" ${RRSYNC_OPTS[@]+"${RRSYNC_OPTS[@]}"} "$STAGE_DIR"
 fi
 
 # Nothing below is ever interpreted by a shell, but rejecting shell syntax gives the
@@ -127,10 +171,17 @@ case "$VERB" in
 
 help)
     audit ALLOW
+    roots_display=("$STAGE_DIR")
+    for r in ${READ_ROOTS[@]+"${READ_ROOTS[@]}"}; do
+        rr="$(readlink -m -- "$r" 2>/dev/null || printf '%s' "$r")"
+        seen=0
+        for ex in "${roots_display[@]}"; do [[ "$ex" == "$rr" ]] && seen=1; done
+        (( seen )) || roots_display+=("$rr")
+    done
     cat <<EOF
 agent_gate: allowed commands (each runs alone; no pipes, globs or quotes)
 
-  rsync ... hpc-agent:jobs/           upload files into $STAGE_DIR (via rrsync; --delete is refused)
+  rsync ... hpc-agent:jobs/           upload/download files inside $STAGE_DIR (via rrsync; --delete and -L/-K are refused)
   check  jobs/NAME.sh                 validate a job script without submitting it
   qsub   [-W depend=TYPE:ID[:ID]] jobs/NAME.sh
                                       validate, then submit; scheduler output defaults to logs/
@@ -138,11 +189,11 @@ agent_gate: allowed commands (each runs alone; no pipes, globs or quotes)
   qstat  [ARGS]                       read-only scheduler queries (e.g. qstat -f ID, qstat -u ${USER:-you})
   qdel   ID [ID...]                   cancel jobs that were submitted through this gate
   ls     [-l|-a|-h|-t|-1 ...] [PATH]  list a directory under the read roots
-  head|tail [-n N] PATH               show part of a file (N <= $MAX_TAIL_LINES)
+  head|tail [-n N] PATH               show part of a file (N <= $MAX_TAIL_LINES, capped at $MAX_CAT_BYTES bytes)
   cat    PATH                         show a small file (<= $MAX_CAT_BYTES bytes)
 
 Relative paths are relative to $STAGE_DIR.
-Read roots: $STAGE_DIR ${READ_ROOTS[*]}
+Read roots: ${roots_display[*]}
 Limits: name ${JOB_NAME_PREFIX}*, <= ${MAX_NCPUS:-?} cpus, <= ${MAX_MEM_GB:-?}G mem, <= ${MAX_WALLTIME_HOURS:-?}h walltime, <= $MAX_ACTIVE_JOBS active jobs
 EOF
     exit 0 ;;
@@ -166,7 +217,20 @@ qsub)
     script="$(resolve_within "${ARGS[0]}" "$STAGE_DIR/jobs")" || deny "script must be an existing file under $STAGE_DIR/jobs"
     [[ -f "$script" && "$script" == *.sh ]] || deny "script must be a regular .sh file"
 
-    if ! report="$("$CHECKER" --config "$CONF" "$script")"; then
+    # Serialize active-job checks, qsub, and ledger updates when flock is available.
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>"$STATE_DIR/qsub.lock"
+        flock -w 30 9 || deny "timed out waiting for qsub lock; retry shortly"
+    fi
+
+    # Snapshot to a private temp file outside STAGE_DIR BEFORE checking and
+    # submitting, eliminating TOCTOU races with concurrent rsync uploads.
+    snap="$(mktemp "$STATE_DIR/submitted/pending.XXXXXX.sh")" || die_config "cannot create snapshot file"
+    cleanup_snap() { [[ -n "${snap:-}" && -f "$snap" ]] && rm -f -- "$snap"; }
+    trap cleanup_snap EXIT
+    cp -- "$script" "$snap" || die_config "cannot snapshot job script"
+
+    if ! report="$("$CHECKER" --config "$CONF" "$snap")"; then
         printf '%s\n' "$report" >&2
         deny "job script failed policy checks"
     fi
@@ -175,14 +239,10 @@ qsub)
     [[ "$active" != "?" ]] || deny "could not query the scheduler (qselect) to count active jobs"
     (( active < MAX_ACTIVE_JOBS )) || deny "$active agent jobs already queued/running (limit $MAX_ACTIVE_JOBS); wait or qdel one"
 
-    # Snapshot the exact script being submitted before handing it to the scheduler,
-    # so the audit trail survives later edits to jobs/.
-    sha="$(sha256sum -- "$script" | cut -d' ' -f1)"
-    snap="$STATE_DIR/submitted/$(date +%Y%m%dT%H%M%S)_${sha:0:12}.sh"
-    cp -- "$script" "$snap"
+    sha="$(sha256sum -- "$snap" | cut -d' ' -f1)"
 
     cd "$STAGE_DIR/logs" || die_config "cannot cd to logs"
-    if ! out="$("$QSUB" "${dep[@]}" "$script" 2>&1)"; then
+    if ! out="$("$QSUB" ${dep[@]+"${dep[@]}"} "$snap" 2>&1)"; then
         audit FAIL "qsub: $out"
         echo "agent_gate: qsub failed: $out" >&2
         exit 1
@@ -194,7 +254,9 @@ qsub)
         exit 1
     fi
     printf '%s\t%s\t%s\t%s\n' "$(date -Is)" "$jobid" "$sha" "$script" >> "$LEDGER"
-    mv -- "$snap" "$STATE_DIR/submitted/${jobid}.sh" 2>/dev/null || true
+    if mv -- "$snap" "$STATE_DIR/submitted/${jobid}.sh" 2>/dev/null; then
+        snap=""
+    fi
     audit ALLOW "submitted $jobid ($report)"
     echo "$jobid"
     exit 0 ;;
@@ -207,11 +269,38 @@ jobs)
     exit 0 ;;
 
 qstat)
-    qstat_arg_re='^[][A-Za-z0-9._@:=,+-]+$'   # ']' first and '-' last inside the bracket
-    for a in "${ARGS[@]}"; do
+    qstat_arg_re='^[][A-Za-z0-9._:=,+-]+$'   # disallow '@' (remote PBS servers)
+    needs_scope=0
+    has_scope=0
+    expect_val=""
+    for a in ${ARGS[@]+"${ARGS[@]}"}; do
         [[ "$a" =~ $qstat_arg_re ]] || deny "unsupported qstat argument '$a'"
+        if [[ -n "$expect_val" ]]; then
+            [[ "$expect_val" == "u" ]] && has_scope=1
+            expect_val=""
+            continue
+        fi
+        if [[ "$a" == -* ]]; then
+            case "$a" in
+                -u) expect_val="u" ;;
+                -u*) has_scope=1 ;;
+                -F) expect_val="F" ;;
+                -F*) ;;
+                -*)
+                    flags_part="${a#-}"
+                    [[ -n "$flags_part" && "$flags_part" =~ ^[fxwasnt1QqBGMTrHEi]+$ ]] \
+                        || deny "unsupported qstat flag '$a'"
+                    [[ "$flags_part" == *f* || "$flags_part" == *x* ]] && needs_scope=1 ;;
+            esac
+        else
+            has_scope=1
+        fi
     done
-    allow_exec "$QSTAT" "${ARGS[@]}" ;;
+    [[ -z "$expect_val" ]] || deny "qstat -$expect_val requires a value"
+    if (( needs_scope && ! has_scope )); then
+        deny "qstat -f/-x requires a job ID or -u USER (avoid dumping all cluster jobs)"
+    fi
+    allow_exec "$QSTAT" ${ARGS[@]+"${ARGS[@]}"} ;;
 
 qdel)
     [[ ${#ARGS[@]} -ge 1 ]] || deny "usage: qdel JOBID [JOBID...]"
@@ -223,7 +312,7 @@ qdel)
 
 ls)
     flags=(); paths=()
-    for a in "${ARGS[@]}"; do
+    for a in ${ARGS[@]+"${ARGS[@]}"}; do
         if [[ "$a" == -* ]]; then
             [[ "$a" =~ ^-[lahtrS1]+$ ]] || deny "ls flag '$a' not allowed (use combinations of -l -a -h -t -r -S -1)"
             flags+=("$a")
@@ -232,8 +321,8 @@ ls)
         fi
     done
     [[ ${#paths[@]} -le 1 ]] || deny "ls takes at most one path"
-    target="$(resolve_within "${paths[0]:-.}" "$STAGE_DIR" "${READ_ROOTS[@]}")" || deny "path is outside the read roots or does not exist"
-    allow_exec ls "${flags[@]}" -- "$target" ;;
+    target="$(resolve_within "${paths[0]:-.}" "$STAGE_DIR" ${READ_ROOTS[@]+"${READ_ROOTS[@]}"})" || deny "path is outside the read roots or does not exist"
+    allow_exec ls ${flags[@]+"${flags[@]}"} -- "$target" ;;
 
 head|tail)
     n=10; rest=()
@@ -245,15 +334,18 @@ head|tail)
             *) rest+=("${ARGS[0]}"); ARGS=("${ARGS[@]:1}") ;;
         esac
     done
-    [[ "$n" =~ ^[0-9]+$ ]] && (( n <= MAX_TAIL_LINES )) || deny "-n must be a number <= $MAX_TAIL_LINES"
+    [[ "$n" =~ ^[0-9]+$ ]] && (( 10#$n <= MAX_TAIL_LINES )) || deny "-n must be a number <= $MAX_TAIL_LINES"
     [[ ${#rest[@]} -eq 1 ]] || deny "usage: $VERB [-n N] PATH"
-    target="$(resolve_within "${rest[0]}" "$STAGE_DIR" "${READ_ROOTS[@]}")" || deny "path is outside the read roots or does not exist"
+    target="$(resolve_within "${rest[0]}" "$STAGE_DIR" ${READ_ROOTS[@]+"${READ_ROOTS[@]}"})" || deny "path is outside the read roots or does not exist"
     [[ -f "$target" ]] || deny "not a regular file"
-    allow_exec "$VERB" -n "$n" -- "$target" ;;
+    audit ALLOW
+    set +o pipefail
+    "$VERB" -n "$((10#$n))" -- "$target" | head -c "$MAX_CAT_BYTES"
+    exit "${PIPESTATUS[1]}" ;;
 
 cat)
     [[ ${#ARGS[@]} -eq 1 ]] || deny "usage: cat PATH"
-    target="$(resolve_within "${ARGS[0]}" "$STAGE_DIR" "${READ_ROOTS[@]}")" || deny "path is outside the read roots or does not exist"
+    target="$(resolve_within "${ARGS[0]}" "$STAGE_DIR" ${READ_ROOTS[@]+"${READ_ROOTS[@]}"})" || deny "path is outside the read roots or does not exist"
     [[ -f "$target" ]] || deny "not a regular file"
     size="$(stat -c %s -- "$target")"
     (( size <= MAX_CAT_BYTES )) || deny "file is $size bytes (limit $MAX_CAT_BYTES); use head or tail"

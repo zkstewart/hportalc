@@ -4,7 +4,7 @@
 # What it does (nothing else):
 #   * copies hpc/bin/*.sh to ~/.local/share/agent_gate/bin/ (old copies kept as *.~N~ backups)
 #   * creates ~/.config/agent_gate/agent_gate.conf from the example, ONLY if it does not exist
-#   * creates the staging dir (~/agent_jobs/{jobs,logs}) and state dir (~/.agent_gate), mode 700
+#   * creates the staging dir (~/agent_jobs/{jobs,logs}) and state dir (~/.agent_gate)
 #   * prints the authorized_keys line for you to add by hand
 #
 # It never edits ~/.ssh/authorized_keys and never touches your data.
@@ -13,8 +13,16 @@
 
 set -euo pipefail
 
+usage() { echo "usage: $(basename "$0") [--dry-run]" >&2; exit 2; }
+
 DRY=0
-[[ "${1:-}" == --dry-run ]] && DRY=1
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --dry-run) DRY=1; shift ;;
+        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        *) echo "unknown option: $1" >&2; usage ;;
+    esac
+done
 
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 BIN_DST="$HOME/.local/share/agent_gate/bin"
@@ -50,14 +58,23 @@ if [[ -r "$CONF" ]]; then
 fi
 STAGE_DIR="${STAGE_DIR:-$HOME/agent_jobs}"
 STATE_DIR="${STATE_DIR:-$HOME/.agent_gate}"
+stage_existed=0
+[[ -d "$STAGE_DIR" ]] && stage_existed=1
 run mkdir -p "$STAGE_DIR/jobs" "$STAGE_DIR/logs" "$STATE_DIR/submitted"
-run chmod 700 "$STAGE_DIR" "$STATE_DIR"
+run chmod 700 "$STATE_DIR"
+if (( ! stage_existed )); then
+    run chmod 700 "$STAGE_DIR"
+else
+    echo "Existing STAGE_DIR kept with current permissions: $STAGE_DIR"
+fi
 
 echo
 echo "Checking tools from a NON-login shell (this is the environment forced commands get):"
-env -i HOME="$HOME" PATH="/usr/bin:/bin" bash -c '
-    source "$HOME/.config/agent_gate/agent_gate.conf" 2>/dev/null || exit 0
-    for t in "$QSUB" "$QSTAT" "$QDEL" "$QSELECT" "$RRSYNC" sha256sum readlink; do
+CHECK_CONF="$CONF"
+[[ -r "$CHECK_CONF" ]] || CHECK_CONF="$REPO/config/agent_gate.conf.example"
+env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin" CHECK_CONF="$CHECK_CONF" bash -c '
+    source "$CHECK_CONF" 2>/dev/null || exit 0
+    for t in "$QSUB" "$QSTAT" "$QDEL" "$QSELECT" "$RRSYNC" sha256sum readlink flock; do
         if p=$(command -v "$t"); then echo "  ok       $t -> $p"; else echo "  MISSING  $t  (set an absolute path in agent_gate.conf)"; fi
     done'
 

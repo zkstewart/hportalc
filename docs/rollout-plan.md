@@ -8,7 +8,7 @@ only move on once each one behaves as expected.
 - [ ] Is automated, non-interactive SSH access (scripts or tools logging in for you) allowed?
 - [ ] Are user-managed `~/.ssh/authorized_keys` honoured, and are `command="…"` /
       `restrict` / `from="…"` options allowed? (Some sites manage keys centrally.)
-- [ ] Is SSH connection multiplexing (`ControlMaster`/`ControlPersist`) allowed, and for how long?
+- [ ] Is SSH connection multiplexing (`ControlMaster`/`ControlPersist`) allowed, for how long, and is `MaxSessions` >= 2?
 - [ ] Is 2FA required for every connection, and does it apply to key logins?
 - [ ] Is there a policy on AI or LLM tools acting on your behalf, and on which data
       they may see (job logs and file listings are sent to the model provider)?
@@ -35,7 +35,8 @@ Install per hpc-setup.md, then from your PC (not the agent):
 - [ ] `ssh hpc-agent 'ls; id'`, `ssh hpc-agent bash`, `ssh hpc-agent rm x` → DENIED.
 - [ ] `ssh -t hpc-agent help` → no TTY (restrict) and still only the gate.
 - [ ] `rsync -av templates/agent_job_template.sh hpc-agent:jobs/` → file appears in `~/agent_jobs/jobs/`.
-- [ ] `rsync -av --delete somedir/ hpc-agent:jobs/` → refused by rrsync.
+- [ ] `rsync -av --delete somedir/ hpc-agent:jobs/` → refused by the gate and `rrsync`.
+- [ ] `rsync -avL hpc-agent:jobs/ ./` (or uploading a symlink and reading it via `cat`) → refused by the gate / munged by `rrsync`.
 - [ ] `ssh hpc-agent check jobs/agent_job_template.sh` → OK (after editing the CHANGE_ME name).
 - [ ] Submit a trivial job (`sleep 60; echo hi`) with tiny resources; `qstat`; read the log.
 - [ ] `ssh hpc-agent qdel <one of YOUR non-agent jobs>` → DENIED.
