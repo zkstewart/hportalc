@@ -47,7 +47,10 @@ to `rrsync`. If your rsync is older than 3.2.4, `rrsync` may be a Perl script un
 `~/.local/share/agent_gate/bin/` and point `RRSYNC` at it. Note that the old Perl
 version does not support `-no-del` or `-munge`, so set `RRSYNC_OPTS=()` —
 `agent_gate.sh` still filters `--delete`/`--del`/`--remove-source-files` and
-`-L`/`-K` symlink-following flags itself before invoking `rrsync`.
+`-L`/`-K` symlink-following flags itself before invoking `rrsync`. Without
+`-munge`, the gate also refuses uploads that preserve symlinks (`rsync -a`/`-l`),
+because an uploaded symlink in `logs/` could make PBS write job output outside
+`STAGE_DIR`. In that setup, tell the agent to upload with `rsync -rt` instead.
 
 ## 3. Review the config
 
@@ -58,7 +61,10 @@ nano ~/.config/agent_gate/agent_gate.conf
 - `STAGE_DIR`: defaults to `~/agent_jobs`. If you want a single working directory
   on `/scratch` where the agent can both upload inputs/scripts and download job
   outputs via `rsync`, point `STAGE_DIR` there (keeping `STATE_DIR` outside it,
-  e.g. `~/.agent_gate`).
+  e.g. `~/.agent_gate`). Make it a **new, dedicated directory**, not a parent of
+  your input data. The agent can overwrite any file in `STAGE_DIR` by uploading
+  over it (only `--delete` is blocked), so inputs must live outside it, or at least
+  be read-only via `protect_data.sh`.
 - `MAX_*`: match your HPC's limits and your own comfort level. The defaults
   follow the notes in your PBS template (48h, 24 cpus, 220G) and allow 5 jobs at once.
 - `READ_ROOTS`: add directories the agent should be able to `ls`/`tail`, such as

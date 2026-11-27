@@ -105,7 +105,7 @@ ledger_has() {   # ledger_has JOBID
 
 active_agent_jobs() {   # count gate-submitted jobs still known to the scheduler (queued/running/held)
     local live filtered
-    live="$("$QSELECT" -u "${USER:-$(id -un)}" 2>/dev/null)" || { echo "?"; return; }
+    live="$("$QSELECT" -u "${USER:-$(id -un)}" 2>/dev/null 9>&-)" || { echo "?"; return; }
     filtered="$(printf '%s\n' "$live" | sed 's/\..*//' | grep -v '^[[:space:]]*$')"
     [[ -n "$filtered" ]] || { echo 0; return; }
     cut -f2 "$LEDGER" | sed 's/\..*//' | grep -v '^[[:space:]]*$' | sort -u \
@@ -117,7 +117,7 @@ is_job_id() { [[ "$1" =~ ^[0-9]+(\[[0-9]*\])?(\.[A-Za-z0-9.-]+)?$ ]]; }
 check_rsync_server_args() {
     # Defense-in-depth before exec'ing rrsync: block destructive or symlink-escaping
     # flags even if older Perl rrsync is used with RRSYNC_OPTS=().
-    local a short
+    local a short sender=0 keeps_links=0
     for a in "$@"; do
         # In `rsync --server [flags] . <paths>`, `.` or `--` ends the option list.
         [[ "$a" == "." || "$a" == "--" ]] && break
@@ -126,6 +126,10 @@ check_rsync_server_args() {
                 deny "rsync delete/remove options are not allowed ($a)" ;;
             --copy-links|--copy-unsafe-links|--keep-dirlinks)
                 deny "rsync symlink-following options are not allowed ($a)" ;;
+            --sender)
+                sender=1 ;;
+            --links)
+                keeps_links=1 ;;
             --*)
                 continue ;;
             -*)
@@ -133,10 +137,19 @@ check_rsync_server_args() {
                 short="${a%%e.*}"
                 if [[ "$short" == *L* || "$short" == *K* ]]; then
                     deny "rsync symlink-following short flags (-L/-K) are not allowed ($a)"
-                fi ;;
+                fi
+                [[ "$short" == *l* ]] && keeps_links=1 ;;
         esac
     done
+    # Without rrsync -munge (e.g. old Perl rrsync with RRSYNC_OPTS=()), an uploaded
+    # symlink such as logs/agent_x.o1234 -> ~/.bashrc would make PBS write job
+    # output through it. Refuse symlink-preserving uploads in that case.
+    if (( ! sender && keeps_links )) && ! in_list -munge ${RRSYNC_OPTS[@]+"${RRSYNC_OPTS[@]}"}; then
+        deny "symlink-preserving uploads need rrsync -munge, which is not enabled here; upload with 'rsync -rt' instead of 'rsync -a'"
+    fi
 }
+
+in_list() { local n="$1"; shift; local x; for x in "$@"; do [[ "$x" == "$n" ]] && return 0; done; return 1; }
 
 # ---------------------------------------------------------------------------
 # Parse the request
@@ -242,14 +255,19 @@ qsub)
     sha="$(sha256sum -- "$snap" | cut -d' ' -f1)"
 
     cd "$STAGE_DIR/logs" || die_config "cannot cd to logs"
-    if ! out="$("$QSUB" ${dep[@]+"${dep[@]}"} "$snap" 2>&1)"; then
+    # 9>&- : don't let qsub (or any helper process it leaves behind, e.g. PBS Pro's
+    # qsub daemon) inherit the lock, or later submissions would wait on it.
+    if ! out="$("$QSUB" ${dep[@]+"${dep[@]}"} "$snap" 2>&1 9>&-)"; then
         audit FAIL "qsub: $out"
         echo "agent_gate: qsub failed: $out" >&2
         exit 1
     fi
     jobid="$(printf '%s\n' "$out" | tail -n1 | tr -d '[:space:]')"
     if ! is_job_id "$jobid"; then
-        audit FAIL "unrecognised qsub output: $out"
+        # The job may well have been submitted, so keep the exact script for the audit trail.
+        kept="$STATE_DIR/submitted/unparsed_$(date +%Y%m%dT%H%M%S)_${sha:0:12}.sh"
+        mv -- "$snap" "$kept" 2>/dev/null && snap=""
+        audit FAIL "unrecognised qsub output (script kept as $kept): $out"
         echo "agent_gate: submitted, but could not parse a job ID from: $out" >&2
         exit 1
     fi

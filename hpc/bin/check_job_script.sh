@@ -285,6 +285,8 @@ if (( ! CONTENT_ONLY )); then
 
             if ! in_array "$opt" ${ALLOWED_PBS_OPTS[@]+"${ALLOWED_PBS_OPTS[@]}"}; then
                 reject "#PBS -$opt is not allowed (allowed: ${ALLOWED_PBS_OPTS[*]})"
+                # Skip its value too (e.g. '#PBS -m abe'), so it isn't reported a second time.
+                if [[ -z "$val" && "${toks[i+1]:-}" != -* ]]; then i=$((i + 1)); fi
                 i=$((i + 1)); continue
             fi
 
@@ -380,7 +382,9 @@ lineno=0
 logical=""
 start_lineno=0
 has_nounset=0
-nounset_re='(^|[;&|[:space:]])set[[:space:]]+((-[A-Za-z]*u[A-Za-z]*)|(-o[[:space:]]+nounset))([[:space:];&|]|$)'
+# Matches `set -u`, `set -euo pipefail`, `set -eu`, and `set -o errexit -o nounset`
+# (the -u / -o nounset may appear anywhere among set's arguments).
+nounset_re='(^|[;&|[:space:]])set[[:space:]]+([^;&|]*[[:space:]])?((-[A-Za-z]*u[A-Za-z]*)|(-o[[:space:]]+nounset))([[:space:];&|]|$)'
 shebang_u_re='^#!.*/(env[[:space:]]+)?(ba)?sh[[:space:]]+-[A-Za-z]*u'
 
 check_logical_line() {

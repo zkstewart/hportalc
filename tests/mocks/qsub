@@ -2,6 +2,9 @@
 # mock qsub: records args, prints an incrementing job id
 echo "qsub $*" >> "$MOCK_STATE/calls.log"
 [[ -f "$MOCK_STATE/qsub_fail" ]] && { echo "qsub: mock failure" >&2; exit 1; }
+# record whether the gate's lock file descriptor leaked into qsub
+ls -l /proc/$$/fd 2>/dev/null | grep -q 'qsub.lock' && echo "lock leaked" >> "$MOCK_STATE/calls.log"
+[[ -f "$MOCK_STATE/qsub_garbage" ]] && { echo "Job submitted, thank you"; exit 0; }
 n=$(( $(cat "$MOCK_STATE/counter" 2>/dev/null || echo 1000) + 1 ))
 echo "$n" > "$MOCK_STATE/counter"
 echo "$n.mockpbs" >> "$MOCK_STATE/live"

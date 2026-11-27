@@ -61,7 +61,10 @@ Your normal key (a separate line in `authorized_keys`) is unaffected.
      job payloads in rootless Apptainer/Singularity (`--containall --no-home
      --bind $WORKDIR:$WORKDIR --bind $INPUTS:$INPUTS:ro`) hides `~/.ssh`,
      `~/.config/agent_gate`, and everything outside the explicitly bound paths
-     from compute jobs.
+     from compute jobs. This only protects you if the gate enforces it. If the
+     agent writes the job script itself, it can simply leave the wrapper out. To
+     make it binding, the gate would submit a fixed wrapper job that runs the
+     agent's payload inside the container. That's not implemented here.
 
 3. **Read-only can be undone by you.** `chmod -R u+w` restores write access. The
    gate never runs `chmod`, and job scripts calling it are rejected, but see

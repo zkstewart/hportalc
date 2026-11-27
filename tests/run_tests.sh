@@ -250,6 +250,28 @@ rm -rf /scratch/data
 EOF
 expect_check_path reject "$T/dyn/helper_bad.sh" "denied pattern" --content-only
 
+# round 2: long-form nounset is accepted
+cat > "$T/dyn/nounset_long.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_nounset_long
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+set -o errexit -o nounset -o pipefail
+echo hi
+EOF
+expect_check_path ok "$T/dyn/nounset_long.sh" "name=agent_nounset_long"
+
+# round 2: a disallowed option is reported once, not again as a stray value token
+cat > "$T/dyn/mail_opt.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_mail
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+#PBS -m abe
+set -u
+EOF
+out="$("$CHECKER" --config "$CONF" "$T/dyn/mail_opt.sh" 2>&1)"
+grep -q "#PBS -m is not allowed" <<< "$out" && ! grep -q "unexpected token 'abe'" <<< "$out" \
+    && ok "disallowed #PBS -m reported once" || bad "disallowed option value handling" "$out"
+
 # ---------------------------------------------------------------------------
 echo "agent_gate.sh"
 cp "$TESTS"/fixtures/*.sh "$HOME/agent_jobs/jobs/"
@@ -289,6 +311,12 @@ expect_gate deny  "rsync --server --delete -vlogDtpre.iLsfxCIvu . jobs/" "delete
 expect_gate deny  "rsync --server --del -vlogDtpre.iLsfxCIvu . jobs/"    "delete/remove"
 expect_gate deny  "rsync --server --sender -vLogDtpre.iLsfxCIvu . jobs/" "symlink-following"
 expect_gate deny  "rsync --server -vKogDtpre.iLsfxCIvu . jobs/"          "symlink-following"
+# round 2: without rrsync -munge, symlink-preserving uploads are refused (downloads still fine)
+cp "$CONF" "$CONF.bak"; echo 'RRSYNC_OPTS=()' >> "$CONF"
+expect_gate deny  "rsync --server -vlogDtpre.iLsfxCIvu . jobs/"          "need rrsync -munge"
+expect_gate allow "rsync --server -vrtre.iLsfxCIvu . jobs/"
+expect_gate allow "rsync --server --sender -vlogDtpre.iLsfxCIvu . logs/"
+mv "$CONF.bak" "$CONF"
 
 # check / qsub
 expect_gate allow "check jobs/good.sh"                 "OK: name=agent_good"
@@ -320,6 +348,14 @@ expect_gate allow "qsub jobs/good.sh"                  "^1004.mockpbs$"
 touch "$MOCK_STATE/qsub_fail"; sed -i '/^100[0-9]/d' "$MOCK_STATE/live"
 expect_gate deny  "qsub jobs/good.sh"                  "qsub failed"
 rm "$MOCK_STATE/qsub_fail"
+# round 2: the qsub lock must not leak into qsub; unparseable output keeps the script
+! grep -q "lock leaked" "$MOCK_STATE/calls.log" && ok "qsub lock fd not inherited by qsub" \
+    || bad "qsub inherited the lock fd" "$(cat "$MOCK_STATE/calls.log")"
+touch "$MOCK_STATE/qsub_garbage"
+expect_gate deny  "qsub jobs/good.sh"                  "could not parse a job ID"
+rm "$MOCK_STATE/qsub_garbage"
+ls "$HOME/.agent_gate/submitted/"unparsed_*.sh >/dev/null 2>&1 && ok "script kept when qsub output is unparseable" \
+    || bad "unparsed submission snapshot missing" "$(ls -la "$HOME/.agent_gate/submitted")"
 
 # qstat
 expect_gate allow "qstat -f 1001.mockpbs"              "mock qstat output for: -f 1001.mockpbs"
