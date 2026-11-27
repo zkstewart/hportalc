@@ -272,6 +272,17 @@ out="$("$CHECKER" --config "$CONF" "$T/dyn/mail_opt.sh" 2>&1)"
 grep -q "#PBS -m is not allowed" <<< "$out" && ! grep -q "unexpected token 'abe'" <<< "$out" \
     && ok "disallowed #PBS -m reported once" || bad "disallowed option value handling" "$out"
 
+cat > "$T/dyn/shell_opt.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_shell
+#PBS -l walltime=1:00:00,ncpus=1,mem=4G
+#PBS -S /usr/bin/python3
+set -u
+EOF
+out="$("$CHECKER" --config "$CONF" "$T/dyn/shell_opt.sh" 2>&1)"
+grep -q "custom job shell (-S) is not allowed" <<< "$out" && ! grep -q "unexpected token" <<< "$out" \
+    && ok "disallowed #PBS -S reported once" || bad "-S value handling" "$out"
+
 # ---------------------------------------------------------------------------
 echo "agent_gate.sh"
 cp "$TESTS"/fixtures/*.sh "$HOME/agent_jobs/jobs/"

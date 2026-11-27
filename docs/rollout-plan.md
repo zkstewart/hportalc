@@ -44,6 +44,15 @@ Install per hpc-setup.md, then from your PC (not the agent):
 - [ ] Submit a script containing `rm -rf` or `chmod` → DENIED with reasons.
 - [ ] Protected data: from a normal shell, `touch` a file in a protected dir → Permission denied.
 - [ ] Check `~/.agent_gate/gate.log` and `ledger.tsv` recorded all of the above.
+- [ ] Locking works on your home filesystem: the first `ssh hpc-agent qsub …` succeeds.
+      If every `qsub` is refused with "timed out waiting for qsub lock", `flock` isn't
+      supported there (e.g. an NFS mount without locking). Nothing was submitted, but
+      tell whoever maintains the gate.
+- [ ] Finished jobs stop counting towards `MAX_ACTIVE_JOBS`: once the `sleep 60` job
+      has finished, run `qselect -u $USER` on the HPC with your normal account. Its job ID
+      must **not** be listed (the gate counts active jobs from that list). If it is, finished
+      jobs would pile up and the agent would be refused with "agent jobs already
+      queued/running" after `MAX_ACTIVE_JOBS` submissions.
 
 ## Stage 3: agent drives it, qsub on "ask"
 

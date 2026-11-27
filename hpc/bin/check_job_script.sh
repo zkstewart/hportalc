@@ -273,6 +273,8 @@ if (( ! CONTENT_ONLY )); then
                     i=$((i + 1)); continue ;;
                 S)
                     reject "custom job shell (-S) is not allowed"
+                    # Skip its value too (e.g. '#PBS -S /usr/bin/python3'), so it isn't reported a second time.
+                    if [[ -z "$val" && "${toks[i+1]:-}" != -* ]]; then i=$((i + 1)); fi
                     i=$((i + 1)); continue ;;
                 q)
                     if [[ -z "$val" ]]; then i=$((i + 1)); val="${toks[i]:-}"; fi
