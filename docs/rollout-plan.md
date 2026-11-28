@@ -28,16 +28,21 @@ only move on once each one behaves as expected.
 
 ## Stage 2: gate installed, human drives it
 
-Install per setup.md (steps 1–9), then from your PC (not the agent):
+Install per setup.md (steps 1–9), then from your PC (not the agent). Run these
+from the hportalc repo folder on your PC (`cd /path/to/hportalc`), because the
+`rsync` lines use paths relative to it. If you're somewhere else, rsync fails with
+`change_dir … failed: No such file or directory` before it reaches the HPC.
+`$STAGE_DIR` below means the `STAGE_DIR` you set in `agent_gate.conf`
+(`~/agent_jobs` by default).
 
 - [ ] `ssh hportalc help` → help text.
 - [ ] `ssh hportalc` (no command) → DENIED.
 - [ ] `ssh hportalc 'ls; id'`, `ssh hportalc bash`, `ssh hportalc rm x` → DENIED.
 - [ ] `ssh -t hportalc help` → no TTY (restrict) and still only the gate.
-- [ ] `rsync -av templates/agent_job_template.sh hportalc:jobs/` → file appears in `~/agent_jobs/jobs/`.
-- [ ] `rsync -av --delete somedir/ hportalc:jobs/` → refused by the gate and `rrsync`.
-- [ ] `rsync -avL hportalc:jobs/ ./` (or uploading a symlink and reading it via `cat`) → refused by the gate / munged by `rrsync`.
-- [ ] `ssh hportalc check jobs/agent_job_template.sh` → OK (after editing the CHANGE_ME name).
+- [ ] `rsync -av templates/agent_job_template.sh hportalc:jobs/` → file appears in `$STAGE_DIR/jobs/`.
+- [ ] `rsync -av --delete templates/ hportalc:jobs/` → refused by the gate (nothing in `jobs/` is deleted).
+- [ ] `rsync -avL hportalc:jobs/ /tmp/hportalc_test/` (or uploading a symlink and reading it via `cat`) → refused by the gate / munged by `rrsync`.
+- [ ] `ssh hportalc check jobs/agent_job_template.sh` → OK. The template passes as is; `check` only validates, it never submits.
 - [ ] Submit a trivial job (`sleep 60; echo hi`) with tiny resources; `qstat`; read the log.
 - [ ] `ssh hportalc qdel <one of YOUR non-agent jobs>` → DENIED.
 - [ ] `ssh hportalc cat /etc/passwd` → DENIED; `cat` of a big file → DENIED.
