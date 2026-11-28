@@ -22,13 +22,13 @@ only move on once each one behaves as expected.
 ## Stage 1: local only (possible now)
 
 - [ ] `tests/run_tests.sh` passes.
-- [ ] Feed the hook a few commands by hand (local-setup.md step 5) and check the decisions.
+- [ ] Feed the hook a few commands by hand (setup.md step 11) and check the decisions.
 - [ ] Run `hpc/bin/check_job_script.sh --config <conf> <script>` on some real
       pipeline job scripts and tune limits and denylist so honest scripts pass.
 
 ## Stage 2: gate installed, human drives it
 
-Install per hpc-setup.md, then from your PC (not the agent):
+Install per setup.md (steps 1–9), then from your PC (not the agent):
 
 - [ ] `ssh hportalc help` → help text.
 - [ ] `ssh hportalc` (no command) → DENIED.
@@ -56,7 +56,7 @@ Install per hpc-setup.md, then from your PC (not the agent):
 
 ## Stage 3: agent drives it, qsub on "ask"
 
-- [ ] Add settings, hook and CLAUDE.md to a scratch project (not your real pipeline yet).
+- [ ] Add settings, hook and CLAUDE.md to a scratch project (setup.md step 11; not your real pipeline yet).
 - [ ] Ask the agent to run a small two-step job chain (`-W depend=afterok`).
 - [ ] Approve each `qsub`/`rsync` prompt; watch how often it polls and how it reacts to DENIED.
 - [ ] Review the audit log and submitted scripts afterwards.

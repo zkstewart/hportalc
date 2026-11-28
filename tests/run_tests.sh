@@ -476,6 +476,12 @@ expect_hook block "timeout 10 ssh hpc ls"                              "only all
 expect_hook block "nice -n 5 ssh hpc ls"                               "only allowed via"
 expect_hook block "sudo -u root ssh hpc ls"                            "only allowed via"
 
+# a wrong checker path must block uploads (fail closed), not crash and let them through
+cat > "$T/guard_badchecker.json" <<EOF
+{"gate_conf": "$CONF", "checker": "/nonexistent/check_job_script.sh"}
+EOF
+HPC_GUARD_CONFIG="$T/guard_badchecker.json" expect_hook block "rsync -av hpc_jobs/agent_good.sh hportalc:jobs/" "checker"
+
 # ---------------------------------------------------------------------------
 echo
 echo "passed: $pass  failed: $fail"

@@ -337,12 +337,18 @@ def run_checker(scripts, cfg, content_only=False):
     if not os.path.exists(conf):
         block(f"cannot pre-check job scripts: {conf} not found (copy the HPC's agent_gate.conf there)")
     checker = os.path.expanduser(cfg["checker"])
+    if not (os.path.isfile(checker) and os.access(checker, os.X_OK)):
+        block(f"cannot pre-check job scripts: checker {checker} not found or not executable "
+              "(fix 'checker' in hpc_guard.json, or remove it to use this repo's copy)")
     cmd_base = [checker, "--config", conf]
     if content_only:
         cmd_base.append("--content-only")
     failures = []
     for s in scripts:
-        r = subprocess.run(cmd_base + [str(s)], capture_output=True, text=True)
+        try:
+            r = subprocess.run(cmd_base + [str(s)], capture_output=True, text=True)
+        except OSError as e:
+            block(f"cannot pre-check job scripts: {e}")
         if r.returncode != 0:
             failures.append(f"{s}:\n{r.stdout.strip() or r.stderr.strip()}")
     if failures:

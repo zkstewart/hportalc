@@ -15,7 +15,7 @@ the workflow is what matters.
 **The agent can only transfer files to and from `STAGE_DIR`.** Every relative
 path it uses (`rsync hportalc:X`, `ls X`, `tail X`, `cat X`) is relative to
 `STAGE_DIR`. So for real pipeline work, point `STAGE_DIR` at a dedicated working
-directory on `/scratch` (see [hpc-setup.md](hpc-setup.md), step 3). Raw data can
+directory on `/scratch` (see [setup.md](setup.md), step 5). Raw data can
 live outside it and be made read-only, and jobs can still read it, because jobs
 run as you.
 

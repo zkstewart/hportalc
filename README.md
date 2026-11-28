@@ -68,11 +68,10 @@ See [docs/threat-model.md](docs/threat-model.md) for what this does **not** prot
 ## Documentation
 
 1. [docs/threat-model.md](docs/threat-model.md): what is protected, how, and the known gaps.
-2. [docs/hpc-setup.md](docs/hpc-setup.md): **human, on the HPC**: install the gate, add the key, protect data.
-3. [docs/local-setup.md](docs/local-setup.md): **human, on the PC**: SSH key and alias, Claude Code settings, hook.
-4. [local/claude/CLAUDE.md.example](local/claude/CLAUDE.md.example): **agent side**: the workflow the agent follows.
-5. [docs/rollout-plan.md](docs/rollout-plan.md): questions for HPC admins and a staged test plan.
-6. [docs/worked-example.md](docs/worked-example.md): a full round trip: run a job, download outputs, upload derived files, run a second job.
+2. [docs/setup.md](docs/setup.md): **human, step by step on the PC and the HPC**: SSH aliases and the agent key, installing the gate, protecting data, Claude Code settings and hook.
+3. [local/claude/CLAUDE.md.example](local/claude/CLAUDE.md.example): **agent side**: the workflow the agent follows.
+4. [docs/rollout-plan.md](docs/rollout-plan.md): questions for HPC admins and a staged test plan.
+5. [docs/worked-example.md](docs/worked-example.md): a full round trip: run a job, download outputs, upload derived files, run a second job.
 
 ## What the agent's session looks like
 
