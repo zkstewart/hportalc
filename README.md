@@ -90,3 +90,7 @@ tests/run_tests.sh
 ```
 
 They need only bash, python3 and coreutils. PBS commands and `rrsync` are replaced by mocks.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
