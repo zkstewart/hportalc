@@ -36,6 +36,11 @@ Run `ssh hpc-agent help` to see the current list and limits.
 6. Read results: `ssh hpc-agent ls logs`, `ssh hpc-agent tail -n 100 logs/<file>`,
    or download: `rsync -av hpc-agent:logs/ hpc_logs/`
 7. Cancel your own job if needed: `ssh hpc-agent qdel <JOBID>`
+8. To send derived files back for a later job, upload them to a **new, versioned
+   directory** (`rsync -av results/curation_v1/ hpc-agent:curation_v1/`). Uploads
+   can overwrite same-named files, so never upload over existing outputs.
+
+See `/path/to/hportalc/docs/worked-example.md` for a full round trip.
 
 If the gate replies `DENIED`, read the reason and adjust. Do not retry the same
 command, and do not look for another route to the HPC. If you think the policy
