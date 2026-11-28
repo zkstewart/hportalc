@@ -1,7 +1,7 @@
 # Review round 2: response to `REVIEW.md`
 
 Written by the original implementor after checking the `neon-review` changes
-(commit `dda33f6`). Every finding was checked against the code, and the suspicious
+(commit `656cc67`). Every finding was checked against the code, and the suspicious
 ones were reproduced with probes. All 144 tests on the branch passed before my
 changes; 152 pass after them.
 
