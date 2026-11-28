@@ -404,6 +404,13 @@ cp "$CONF" "$CONF.bak"; echo 'STATE_DIR="$STAGE_DIR/state"' >> "$CONF"
 expect_gate deny  "help"                               "STATE_DIR must not be inside"
 mv "$CONF.bak" "$CONF"
 
+# misconfiguration: STAGE_DIR too broad (agent could overwrite everything under it)
+for bad_stage in '$HPC_HOME' '$(dirname "$HPC_HOME")' '/' '/scratch' '/scratch/$USER' '/scratch/$USER/'; do
+    cp "$CONF" "$CONF.bak"; echo "STAGE_DIR=\"$bad_stage\"" >> "$CONF"
+    expect_gate deny "help" "STAGE_DIR must be a dedicated subdirectory"
+    mv "$CONF.bak" "$CONF"
+done
+
 # ---------------------------------------------------------------------------
 echo "hpc_guard.py"
 mkdir -p "$T/proj/hpc_jobs" "$T/proj/scripts"

@@ -22,6 +22,8 @@ HPC_HOME="__HPC_HOME__"
 # If you want a single working directory on /scratch where the agent can upload
 # inputs, run jobs, and download outputs, point STAGE_DIR at that directory
 # (keeping STATE_DIR outside it, e.g. in $HPC_HOME/.agent_gate).
+# Use a new, dedicated subdirectory such as /scratch/USER/agent_work. The gate
+# refuses /, $HOME (or anything above it), /home, /scratch and /scratch/$USER.
 STAGE_DIR="$HPC_HOME/agent_jobs"
 
 # Gate state: audit log, job ledger, copies of every submitted script.

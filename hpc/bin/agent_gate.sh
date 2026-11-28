@@ -39,10 +39,18 @@ HOME_REAL="$(readlink -m -- "$HOME")"
 CONF_REAL="$(readlink -m -- "$CONF")"
 SSH_REAL="$(readlink -m -- "$HOME/.ssh")"
 
-[[ -n "$STAGE_DIR" && "$STAGE_DIR" != "/" && "$STAGE_DIR" != "$HOME_REAL" ]] \
-    || die_config "STAGE_DIR must be a dedicated subdirectory (not / or \$HOME)"
+is_under() { [[ "$1" == "$2" || "$1" == "${2%/}"/* ]]; }   # ${2%/}: so that "/" works
 
-is_under() { [[ "$1" == "$2" || "$1" == "$2"/* ]]; }
+# STAGE_DIR is agent-writable, so it must be a dedicated subdirectory: not /,
+# not $HOME or any directory above it, and not a storage root or your own
+# top-level directory on one (e.g. /scratch/$USER), which would expose all your data.
+USER_NAME="${USER:-$(id -un)}"
+[[ -n "$STAGE_DIR" ]] && ! is_under "$HOME_REAL" "$STAGE_DIR" \
+    || die_config "STAGE_DIR must be a dedicated subdirectory (not /, \$HOME or a directory above \$HOME)"
+for root in /home /scratch "/scratch/$USER_NAME"; do
+    [[ "$STAGE_DIR" != "$(readlink -m -- "$root")" ]] \
+        || die_config "STAGE_DIR must be a dedicated subdirectory, not $root itself (e.g. $root/agent_work)"
+done
 ! is_under "$STATE_DIR" "$STAGE_DIR" || die_config "STATE_DIR must not be inside STAGE_DIR"
 ! is_under "$CONF_REAL" "$STAGE_DIR" || die_config "agent_gate.conf must not be inside STAGE_DIR"
 ! is_under "$SELF_DIR" "$STAGE_DIR"  || die_config "gate binaries must not be inside STAGE_DIR"

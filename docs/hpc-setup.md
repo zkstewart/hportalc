@@ -106,6 +106,10 @@ nano ~/.config/agent_gate/agent_gate.conf
   your input data. The agent can overwrite any file in `STAGE_DIR` by uploading
   over it (only `--delete` is blocked), so inputs must live outside it, or at least
   be read-only via `protect_data.sh`.
+  The gate refuses to start if `STAGE_DIR` is `/`, `$HOME` or anything above it,
+  `/home`, `/scratch` or `/scratch/$USER`. Use a subdirectory such as
+  `/scratch/<HPC_USER>/agent_work`. Keep `HPC_HOME` pointing at your home directory:
+  `STATE_DIR` (the ledger and audit log) should stay off purged scratch storage.
 - `MAX_*`: match your HPC's limits and your own comfort level. The defaults
   follow the notes in your PBS template (48h, 24 cpus, 220G) and allow 5 jobs at once.
 - `READ_ROOTS`: add directories the agent should be able to `ls`/`tail`, such as
