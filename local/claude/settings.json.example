@@ -1,18 +1,18 @@
 {
   "permissions": {
     "allow": [
-      "Bash(ssh hpc-agent help)",
-      "Bash(ssh hpc-agent jobs)",
-      "Bash(ssh hpc-agent check:*)",
-      "Bash(ssh hpc-agent qstat:*)",
-      "Bash(ssh hpc-agent ls:*)",
-      "Bash(ssh hpc-agent head:*)",
-      "Bash(ssh hpc-agent tail:*)",
-      "Bash(ssh hpc-agent cat:*)"
+      "Bash(ssh hportalc help)",
+      "Bash(ssh hportalc jobs)",
+      "Bash(ssh hportalc check:*)",
+      "Bash(ssh hportalc qstat:*)",
+      "Bash(ssh hportalc ls:*)",
+      "Bash(ssh hportalc head:*)",
+      "Bash(ssh hportalc tail:*)",
+      "Bash(ssh hportalc cat:*)"
     ],
     "ask": [
-      "Bash(ssh hpc-agent qsub:*)",
-      "Bash(ssh hpc-agent qdel:*)",
+      "Bash(ssh hportalc qsub:*)",
+      "Bash(ssh hportalc qdel:*)",
       "Bash(rsync:*)"
     ],
     "deny": [

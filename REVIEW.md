@@ -22,7 +22,7 @@ Below are concrete bugs, security/safety gaps, workflow mismatches, and improvem
   echo "checking"
   ssh hpc rm -rf /scratch/data
   ```
-  `split_segments()` merges both lines into a single segment `['echo', 'checking', 'ssh', 'hpc', 'rm', '-rf', '/scratch/data']`. `program_and_args()` sees `prog = "echo"` and allows the command. Even legitimate multi-line workflows like `cd hpc_jobs\nrsync -av agent_bad.sh hpc-agent:jobs/` completely skip `check_rsync()` and the pre-upload script check.
+  `split_segments()` merges both lines into a single segment `['echo', 'checking', 'ssh', 'hpc', 'rm', '-rf', '/scratch/data']`. `program_and_args()` sees `prog = "echo"` and allows the command. Even legitimate multi-line workflows like `cd hpc_jobs\nrsync -av agent_bad.sh hportalc:jobs/` completely skip `check_rsync()` and the pre-upload script check.
 - **Fix:** Treat `\n` as a command terminator in `shlex` (e.g., set `lex.whitespace = " \t\r"` and include `\n` in `punctuation_chars` and the separator check).
 
 ### 1.2 `agent_gate.sh`: Symlink escape risk via `rrsync` (upload/download and PBS `-o`/`-e`)
@@ -85,7 +85,7 @@ Below are concrete bugs, security/safety gaps, workflow mismatches, and improvem
 - **Location:** `hpc/bin/agent_gate.sh:50, 106-107, 114, 185, 211, 235-236, 248` and `hpc/bin/check_job_script.sh:163-164`
 - **Issues:**
   1. **Unset `SSH_CLIENT` crashes `audit()` (`agent_gate.sh:50`):** `local client="${SSH_CLIENT%% *}"` fails with `SSH_CLIENT: unbound variable` under `set -u` if `SSH_CLIENT` is unset (even though line 51 has `${client:-local}`). Fix: `local client="${SSH_CLIENT:-}"; client="${client%% *}"`.
-  2. **Whitespace-only command crashes (`agent_gate.sh:106-107`):** `ssh hpc-agent "   "` passes `[[ -n "$CMD" ]]`, produces an empty `ARGV=()`, and crashes at `VERB="${ARGV[0]}"` without logging or denying cleanly. Fix: `(( ${#ARGV[@]} > 0 )) || deny ...`.
+  2. **Whitespace-only command crashes (`agent_gate.sh:106-107`):** `ssh hportalc "   "` passes `[[ -n "$CMD" ]]`, produces an empty `ARGV=()`, and crashes at `VERB="${ARGV[0]}"` without logging or denying cleanly. Fix: `(( ${#ARGV[@]} > 0 )) || deny ...`.
   3. **Octal parsing crashes (`agent_gate.sh:248`, `check_job_script.sh:163-164`):** `tail -n 08 file` crashes in `(( n <= MAX_TAIL_LINES ))` with `value too great for base (error token is "08")`. Same for `#PBS -J 08-10`. Fix: use `10#$n`, `10#$s`, `10#$e`, `10#$st`.
   4. **Bash < 4.4 empty array expansion under `set -u`:** Expanding empty arrays like `"${RRSYNC_OPTS[@]}"` (especially when `RRSYNC_OPTS=()`), `"${dep[@]}"`, `"${flags[@]}"`, `"${ARGS[@]}"` crashes on older HPC login nodes running Bash 4.2/4.3. Use `${arr[@]+"${arr[@]}"}` for portability.
   5. **Unchecked `readlink -f "$STAGE_DIR"` (`agent_gate.sh:36`):** Because `set -e` is off, if `$STAGE_DIR`'s parent doesn't exist, `readlink -f` fails silently leaving `STAGE_DIR=""`. Validate `STAGE_DIR` is non-empty, not `/`, not `$HOME`, and does not contain `$CONF`, `$SELF_DIR`, or `$HOME/.ssh`.
@@ -110,12 +110,12 @@ Below are concrete bugs, security/safety gaps, workflow mismatches, and improvem
   1. **`autossh` is missing from `mentions_remote` (`line 202`) and `SHELLS` check (`line 219`):** Even though `autossh` is in `REMOTE_TOOLS` (`line 36`), `mentions_remote` returns early with exit `0` (ALLOW) whenever a command uses `autossh`.
   2. **`WRAPPERS` fails when wrappers take option values (`lines 80-83`):** `timeout 30 ssh hpc ls`, `nice -n 10 ssh hpc ls`, and `sudo -u root ssh hpc ls` stop skipping at `30`/`10`/`root`, treating that argument as `prog` and bypassing `check_ssh()`.
   3. **`check_rsync()` mishandles options with separate arguments (`lines 147-158`):**
-     - `rsync -av agent_bad.sh hpc-agent:jobs/ --exclude '*.bak'` puts `'*.bak'` at `positional[-1]`, misclassifying the upload as a download and skipping `--delete` and `check_job_script.sh`!
+     - `rsync -av agent_bad.sh hportalc:jobs/ --exclude '*.bak'` puts `'*.bak'` at `positional[-1]`, misclassifying the upload as a download and skipping `--delete` and `check_job_script.sh`!
      - `rsync -av --exclude foo:bar src/ dst/` falsely treats `foo:bar` as a remote host `foo` and blocks a local rsync.
-  4. **`check_rsync()` skips globs and `cd`-prefixed uploads (`lines 161-168`):** `rsync -av hpc_jobs/*.sh hpc-agent:jobs/` fails `Path("hpc_jobs/*.sh").is_file()`, silently skipping `check_job_script.sh`. Same for `cd hpc_jobs && rsync -av agent_bad.sh hpc-agent:jobs/`.
-  5. **`RSYNC_RSH` / `RSYNC_CONNECT_PROG` env vars bypass `-e` check (`lines 78-79, 144-146`):** `RSYNC_RSH="ssh -o ControlPath=/tmp/sock" rsync -av x hpc-agent:jobs/` strips the `VAR=value` prefix in `program_and_args()` and never checks `RSYNC_RSH`.
+  4. **`check_rsync()` skips globs and `cd`-prefixed uploads (`lines 161-168`):** `rsync -av hpc_jobs/*.sh hportalc:jobs/` fails `Path("hpc_jobs/*.sh").is_file()`, silently skipping `check_job_script.sh`. Same for `cd hpc_jobs && rsync -av agent_bad.sh hportalc:jobs/`.
+  5. **`RSYNC_RSH` / `RSYNC_CONNECT_PROG` env vars bypass `-e` check (`lines 78-79, 144-146`):** `RSYNC_RSH="ssh -o ControlPath=/tmp/sock" rsync -av x hportalc:jobs/` strips the `VAR=value` prefix in `program_and_args()` and never checks `RSYNC_RSH`.
   6. **`KEY_MATERIAL` misses `~/.ssh` without a trailing slash (`line 42`):** `ls -la ~/.ssh` or `cd ~/.ssh` does not match `\.ssh/`. Change to `\.ssh(/|\b)`.
-  7. **`check_ssh()` allows `user@hpc-agent` (`line 109`):** `a.split("@")[-1]` treats `otheruser@hpc-agent` as matching `hpc-agent`, allowing the username in `~/.ssh/config` to be overridden. Require exact match `a == alias`.
+  7. **`check_ssh()` allows `user@hportalc` (`line 109`):** `a.split("@")[-1]` treats `otheruser@hportalc` as matching `hportalc`, allowing the username in `~/.ssh/config` to be overridden. Require exact match `a == alias`.
   8. **Broken `hpc_guard.json` fails open (`line 54`):** Invalid JSON raises an unhandled exception (exit code `1`), which Claude Code treats as a non-blocking hook error rather than a block (exit code `2`). Catch exceptions and `block()` on config errors.
   9. **False positives on `$(...)` (`lines 202-208`):** Any non-SSH command containing both `$(...)` and the word `ssh`/`rsync` (e.g., `git commit -m "fix ssh $(date)"`) is blocked.
 
@@ -155,7 +155,7 @@ Below are concrete bugs, security/safety gaps, workflow mismatches, and improvem
 
 ### 3.4 SSH & Local Configuration Improvements
 - **`ControlPath` 108-byte limit (`local/ssh/config.example:25`):** `~/.ssh/cm-hportalc-agent-%r@%h:%p` can exceed Linux's 108-byte Unix socket path limit on long hostnames/usernames. Using `%C` (`~/.ssh/cm-hportalc-agent-%C`) avoids this.
-- **Preventing agent hangs when ControlMaster expires (`local/ssh/config.example`, `docs/local-setup.md`):** If the agent key has a passphrase or the HPC requires 2FA, and the 4h `ControlPersist` socket expires, the agent's `ssh hpc-agent ...` call will hang waiting for interactive input. Setting `BatchMode yes` in `Host hpc-agent` (and instructing the human to open the master with `ssh -o BatchMode=no -fN hpc-agent`) makes expired sessions fail fast with a clear message instead of hanging.
+- **Preventing agent hangs when ControlMaster expires (`local/ssh/config.example`, `docs/local-setup.md`):** If the agent key has a passphrase or the HPC requires 2FA, and the 4h `ControlPersist` socket expires, the agent's `ssh hportalc ...` call will hang waiting for interactive input. Setting `BatchMode yes` in `Host hportalc` (and instructing the human to open the master with `ssh -o BatchMode=no -fN hportalc`) makes expired sessions fail fast with a clear message instead of hanging.
 - **Hardcoded personal/institutional details across example files:**
   - The owner's home path (`/home/<user>/...`) appears in `docs/hpc-setup.md`, `docs/local-setup.md`, `local/claude/settings.json.example`, `local/claude/hooks/hpc_guard.json.example`, `local/claude/CLAUDE.md.example`.
   - The owner's PBS project code (`#PBS -P ...`) and project scratch paths (`/scratch/<user>/<project>/...`) appear in `templates/agent_job_template.sh` and `docs/hpc-setup.md`.
@@ -195,12 +195,12 @@ Add regression tests covering the findings above:
   - Empty `RRSYNC_OPTS=()`.
   - Submitting snapshot (`$snap`) rather than mutable `$script` path.
 - **`hpc_guard.py`:**
-  - Multi-line Bash commands (`echo hi\nssh hpc ls`, `cd hpc_jobs\nrsync -av agent_rm.sh hpc-agent:jobs/`).
+  - Multi-line Bash commands (`echo hi\nssh hpc ls`, `cd hpc_jobs\nrsync -av agent_rm.sh hportalc:jobs/`).
   - `autossh hpc`.
   - Wrappers with value args (`timeout 10 ssh hpc ls`, `nice -n 5 ssh hpc ls`).
   - `RSYNC_RSH="ssh -i key" rsync ...` and `RSYNC_RSH="ssh hpc" rsync ...`.
-  - `rsync` with globs (`hpc_jobs/*.sh`) and trailing options (`rsync -av agent_rm.sh hpc-agent:jobs/ --exclude '*.bak'`).
-  - `ls ~/.ssh` (no trailing slash) and `ssh otheruser@hpc-agent help`.
+  - `rsync` with globs (`hpc_jobs/*.sh`) and trailing options (`rsync -av agent_rm.sh hportalc:jobs/ --exclude '*.bak'`).
+  - `ls ~/.ssh` (no trailing slash) and `ssh otheruser@hportalc help`.
   - Uploading a non-PBS helper `.sh` script (expected behavior once decided).
 
 ---

@@ -15,7 +15,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_hportalc_agent -C hportalc-agent
 
 ## 2. Add the SSH alias
 
-Copy the `Host hpc-agent` block from `local/ssh/config.example` into
+Copy the `Host hportalc` block from `local/ssh/config.example` into
 `~/.ssh/config`, **above** any `Host *` block, and fill in `HostName` and `User`.
 
 Two settings matter for safety:
@@ -23,7 +23,7 @@ Two settings matter for safety:
 - `IdentitiesOnly yes` + `IdentityAgent none`: the alias only ever offers the
   restricted key, even if your personal key is loaded in `ssh-agent`.
 - `ControlPath ~/.ssh/cm-hportalc-agent-…`: the multiplexed socket is unique to
-  this alias. If it were shared with your personal alias, `ssh hpc-agent` could
+  this alias. If it were shared with your personal alias, `ssh hportalc` could
   ride your unrestricted connection and skip the gate.
 
 ## 3. Opening the connection
@@ -32,25 +32,25 @@ If your HPC needs a password or 2FA, the agent can't answer the prompt. Open the
 master connection yourself in a terminal:
 
 ```bash
-ssh -fN hpc-agent
+ssh -fN hportalc
 ```
 
 It stays up for `ControlPersist` (4h) after the last use. If you enable
-`BatchMode yes` in `Host hpc-agent` (recommended so the agent fails fast instead
+`BatchMode yes` in `Host hportalc` (recommended so the agent fails fast instead
 of hanging when the master connection expires), open the master with:
 
 ```bash
-ssh -o BatchMode=no -fN hpc-agent
+ssh -o BatchMode=no -fN hportalc
 ```
 
 Check or close it with:
 
 ```bash
-ssh -O check hpc-agent
+ssh -O check hportalc
 ```
 
 ```bash
-ssh -O exit hpc-agent
+ssh -O exit hportalc
 ```
 
 If key-only login works without prompts, this step is optional.
@@ -67,7 +67,7 @@ mkdir -p ~/.config/agent_gate
 rsync -av hpc:.config/agent_gate/agent_gate.conf ~/.config/agent_gate/
 ```
 
-Use your personal alias here, not `hpc-agent`.
+Use your personal alias here, not `hportalc`.
 
 ## 5. Claude Code settings and hook
 
@@ -85,8 +85,8 @@ In the project where the agent will work (for example your pipeline's repository
 
 | Rule set | Commands | Why |
 |---|---|---|
-| allow | `ssh hpc-agent help/jobs/check/qstat/ls/head/tail/cat` | Read-only, so no prompt needed |
-| ask | `ssh hpc-agent qsub/qdel`, `rsync` | You approve each submission while trialling. Move `qsub` to allow once you trust the setup. |
+| allow | `ssh hportalc help/jobs/check/qstat/ls/head/tail/cat` | Read-only, so no prompt needed |
+| ask | `ssh hportalc qsub/qdel`, `rsync` | You approve each submission while trialling. Move `qsub` to allow once you trust the setup. |
 | deny | `ssh hpc`, `scp`, `sftp`, `ssh-add`, `ssh-keygen`; reading or editing `~/.ssh`, the gate config and this repo | Keeps the agent off your personal access and its own rules |
 
 Change `ssh hpc` in the deny list to whatever your personal alias is called.
@@ -95,8 +95,8 @@ Change `ssh hpc` in the deny list to whatever your personal alias is called.
 
 `hpc_guard.py` runs before every Bash command:
 
-- blocks any `ssh`/`rsync` to hosts other than `hpc-agent`, and any `scp`/`sftp`;
-- blocks `ssh` options with `hpc-agent` (they could select another key or socket)
+- blocks any `ssh`/`rsync` to hosts other than `hportalc`, and any `scp`/`sftp`;
+- blocks `ssh` options with `hportalc` (they could select another key or socket)
   and `rsync -e/--rsh/--rsync-path`;
 - blocks commands mentioning `~/.ssh`, `ssh-add`, `ssh-keygen`;
 - blocks `ssh`/`rsync` hidden in `$( )`, backticks, `bash -c`, `xargs`, etc.;

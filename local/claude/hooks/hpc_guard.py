@@ -5,7 +5,7 @@ Runs before every Bash command Claude Code wants to execute. It:
 
   1. Allows anything that does not involve ssh/scp/sftp/rsync to a remote host
      or touch SSH key material.
-  2. Only allows remote access through the restricted alias (default "hpc-agent"),
+  2. Only allows remote access through the restricted alias (default "hportalc"),
      and only in plain forms that cannot swap in another key or socket
      (no ssh options, no user@ override; no rsync -e/--rsh/--rsync-path/-M/-L/-K
      or RSYNC_RSH/RSYNC_CONNECT_PROG env vars).
@@ -81,7 +81,7 @@ def block(msg):
 def load_config():
     path = Path(os.environ.get("HPC_GUARD_CONFIG", HERE / "hpc_guard.json"))
     cfg = {
-        "agent_alias": "hpc-agent",
+        "agent_alias": "hportalc",
         "allow_other_hosts": False,
         "gate_conf": str(Path.home() / ".config/agent_gate/agent_gate.conf"),
         "checker": str(REPO / "hpc/bin/check_job_script.sh"),

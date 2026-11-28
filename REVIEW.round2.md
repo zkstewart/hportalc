@@ -14,7 +14,7 @@ original code, not just hardening:
 - **1.3 check-then-submit race.** Confirmed: the gate checked one file and submitted it by path, so it could change in between. Submitting the snapshot is the right fix.
 - **1.4 `#PBS` parsing bypasses.** Bundled flags, quoted values and comma-joined `-W` values all got through. Moving to an allowlist is the right design.
 - **2.2 `set -u` / octal-number edge cases.** `tail -n 08` was wrongly denied with a bash arithmetic error (it failed closed rather than crashing, but it was still a bug).
-- **2.4 hook parser gaps.** Wrappers with values, `RSYNC_RSH`, `user@hpc-agent`, and invalid JSON failing open.
+- **2.4 hook parser gaps.** Wrappers with values, `RSYNC_RSH`, `user@hportalc`, and invalid JSON failing open.
 
 The implementation of those fixes is sound. Below are the places where I disagree,
 where the fix introduced a new problem, or where a caveat was missing. Items marked

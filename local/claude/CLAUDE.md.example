@@ -1,8 +1,8 @@
 # HPC access (hportalc)
 
-You can use the HPC only through the SSH alias `hpc-agent`. That key runs a
+You can use the HPC only through the SSH alias `hportalc`. That key runs a
 gatekeeper (`agent_gate.sh`), not a shell, so only the commands below work.
-Run `ssh hpc-agent help` to see the current list and limits.
+Run `ssh hportalc help` to see the current list and limits.
 
 ## Rules
 
@@ -26,18 +26,18 @@ Run `ssh hpc-agent help` to see the current list and limits.
    - leave `-o`/`-e` out (output lands in `~/agent_jobs/logs/`) or point them inside `~/agent_jobs/`
    - always `cd` to your explicit step directory (`PBS_O_WORKDIR` is `~/agent_jobs/logs/`)
    - write outputs only under the pipeline work directory (and large scratch intermediates under `$TMPDIR`/`$PBS_JOBFS`)
-2. Upload: `rsync -av hpc_jobs/agent_<name>.sh hpc-agent:jobs/`
+2. Upload: `rsync -av hpc_jobs/agent_<name>.sh hportalc:jobs/`
    (the local hook validates the script first; fix any `REJECT:` lines)
-3. Optional dry run: `ssh hpc-agent check jobs/agent_<name>.sh`
-4. Submit: `ssh hpc-agent qsub jobs/agent_<name>.sh` -> prints the job ID.
-   To chain: `ssh hpc-agent qsub -W depend=afterok:<JOBID> jobs/agent_<next>.sh`
-5. Monitor sparingly, every few minutes at most: `ssh hpc-agent qstat -f <JOBID>`
-   or `ssh hpc-agent qstat -x <JOBID>` once it has finished. `ssh hpc-agent jobs` lists your jobs.
-6. Read results: `ssh hpc-agent ls logs`, `ssh hpc-agent tail -n 100 logs/<file>`,
-   or download: `rsync -av hpc-agent:logs/ hpc_logs/`
-7. Cancel your own job if needed: `ssh hpc-agent qdel <JOBID>`
+3. Optional dry run: `ssh hportalc check jobs/agent_<name>.sh`
+4. Submit: `ssh hportalc qsub jobs/agent_<name>.sh` -> prints the job ID.
+   To chain: `ssh hportalc qsub -W depend=afterok:<JOBID> jobs/agent_<next>.sh`
+5. Monitor sparingly, every few minutes at most: `ssh hportalc qstat -f <JOBID>`
+   or `ssh hportalc qstat -x <JOBID>` once it has finished. `ssh hportalc jobs` lists your jobs.
+6. Read results: `ssh hportalc ls logs`, `ssh hportalc tail -n 100 logs/<file>`,
+   or download: `rsync -av hportalc:logs/ hpc_logs/`
+7. Cancel your own job if needed: `ssh hportalc qdel <JOBID>`
 8. To send derived files back for a later job, upload them to a **new, versioned
-   directory** (`rsync -av results/curation_v1/ hpc-agent:curation_v1/`). Uploads
+   directory** (`rsync -av results/curation_v1/ hportalc:curation_v1/`). Uploads
    can overwrite same-named files, so never upload over existing outputs.
 
 See `/path/to/hportalc/docs/worked-example.md` for a full round trip.

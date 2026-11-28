@@ -19,7 +19,7 @@ logs**, while making it hard to:
  Local PC (WSL)                                        HPC login node
  ┌──────────────────────────────┐                     ┌──────────────────────────────────────┐
  │ Claude Code                  │                     │ sshd                                 │
- │  ├─ permission rules         │   ssh hpc-agent …   │  └─ authorized_keys: this key may    │
+ │  ├─ permission rules         │   ssh hportalc …    │  └─ authorized_keys: this key may    │
  │  │   (settings.json)         │ ──────────────────> │     ONLY run agent_gate.sh           │
  │  └─ hpc_guard.py hook        │   (dedicated key,   │         │                            │
  │      checks every Bash cmd,  │    own socket)      │         ▼                            │
@@ -56,7 +56,7 @@ See [docs/threat-model.md](docs/threat-model.md) for what this does **not** prot
 | `hpc/install.sh` | run on HPC | Copies the scripts, creates config and directories, prints the `authorized_keys` line. Never edits `authorized_keys` and never touches data. |
 | `hpc/protect_data.sh` | run on HPC | Makes data directories read-only (dry run by default; `--undo` reverses). |
 | `config/agent_gate.conf.example` | HPC: `~/.config/agent_gate/agent_gate.conf` (and a copy locally) | All limits and paths in one place. |
-| `local/ssh/config.example` | PC: `~/.ssh/config` | The `hpc-agent` alias: dedicated key and its own ControlMaster socket. |
+| `local/ssh/config.example` | PC: `~/.ssh/config` | The `hportalc` alias: dedicated key and its own ControlMaster socket. |
 | `local/claude/settings.json.example` | PC: the project's `.claude/settings.json` | Allow/ask/deny rules, and registers the hook. |
 | `local/claude/hooks/hpc_guard.py` | stays in this repo | PreToolUse hook for Bash commands. |
 | `local/claude/hooks/hpc_guard.json.example` | next to the hook, as `hpc_guard.json` | Hook config: alias name and the paths to the config and checker. |
@@ -77,10 +77,10 @@ See [docs/threat-model.md](docs/threat-model.md) for what this does **not** prot
 ## What the agent's session looks like
 
 ```bash
-rsync -av hpc_jobs/agent_hic_map.sh hpc-agent:jobs/    # hook pre-checks the script
-ssh hpc-agent qsub jobs/agent_hic_map.sh               # gate re-checks, submits → 1234.pbsserver
-ssh hpc-agent qstat -f 1234.pbsserver                       # poll every few minutes
-ssh hpc-agent tail -n 100 logs/agent_hic_map.o1234     # read the output
+rsync -av hpc_jobs/agent_hic_map.sh hportalc:jobs/   # hook pre-checks the script
+ssh hportalc qsub jobs/agent_hic_map.sh              # gate re-checks, submits → 1234.pbsserver
+ssh hportalc qstat -f 1234.pbsserver                 # poll every few minutes
+ssh hportalc tail -n 100 logs/agent_hic_map.o1234    # read the output
 ```
 
 ## Running the tests

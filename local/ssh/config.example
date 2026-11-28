@@ -4,7 +4,7 @@
 # for each option, so a later "Host *" ControlPath would otherwise be ignored
 # here -- and, worse, an earlier one would be used.
 
-Host hpc-agent
+Host hportalc
     # Your HPC login node and username (keep comments on their own lines;
     # ssh_config does not reliably accept trailing comments).
     HostName CHANGE_ME.hpc.example.edu
@@ -19,7 +19,7 @@ Host hpc-agent
     # and if your HPC needs 2FA you approve it once when you open the master.
     #
     # The socket name MUST be specific to this alias. If it were shared with your
-    # personal (unrestricted) alias, e.g. ~/.ssh/cm-%r@%h:%p, then `ssh hpc-agent`
+    # personal (unrestricted) alias, e.g. ~/.ssh/cm-%r@%h:%p, then `ssh hportalc`
     # would quietly reuse your personal connection and bypass the gate entirely.
     # %C is a fixed-length hash of %l%h%p%r, avoiding Linux's 108-byte socket path limit.
     ControlMaster auto
@@ -28,7 +28,7 @@ Host hpc-agent
 
     # Uncomment if your key has a passphrase or the HPC requires 2FA: makes the
     # agent fail fast if the master socket expires instead of hanging for input.
-    # Open the master connection yourself with: ssh -o BatchMode=no -fN hpc-agent
+    # Open the master connection yourself with: ssh -o BatchMode=no -fN hportalc
     # BatchMode yes
 
     # No forwarding of any kind (the server-side "restrict" option enforces this too).

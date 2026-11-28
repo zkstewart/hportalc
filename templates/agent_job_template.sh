@@ -8,7 +8,7 @@
 
 # Agent job template (hportalc).
 #
-# Policy enforced by the gate (see `ssh hpc-agent help` for current values):
+# Policy enforced by the gate (see `ssh hportalc help` for current values):
 #   - name must start with agent_
 #   - walltime, mem and ncpus must be explicit and within limits
 #   - output (-o/-e) defaults to ~/agent_jobs/logs/ when omitted; if set, it must be inside ~/agent_jobs/

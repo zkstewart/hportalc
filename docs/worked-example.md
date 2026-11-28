@@ -13,7 +13,7 @@ the workflow is what matters.
 ## The one rule that shapes everything
 
 **The agent can only transfer files to and from `STAGE_DIR`.** Every relative
-path it uses (`rsync hpc-agent:X`, `ls X`, `tail X`, `cat X`) is relative to
+path it uses (`rsync hportalc:X`, `ls X`, `tail X`, `cat X`) is relative to
 `STAGE_DIR`. So for real pipeline work, point `STAGE_DIR` at a dedicated working
 directory on `/scratch` (see [hpc-setup.md](hpc-setup.md), step 3). Raw data can
 live outside it and be made read-only, and jobs can still read it, because jobs
@@ -79,15 +79,15 @@ samtools coverage aln.bam > contig_coverage.tsv
 It uploads the script, checks it, and submits it:
 
 ```bash
-rsync -av hpc_jobs/agent_cov.sh hpc-agent:jobs/
+rsync -av hpc_jobs/agent_cov.sh hportalc:jobs/
 ```
 
 ```bash
-ssh hpc-agent check jobs/agent_cov.sh
+ssh hportalc check jobs/agent_cov.sh
 ```
 
 ```bash
-ssh hpc-agent qsub jobs/agent_cov.sh
+ssh hportalc qsub jobs/agent_cov.sh
 ```
 
 What happens at each step:
@@ -103,11 +103,11 @@ What happens at each step:
 While the job runs, the agent checks every few minutes at most:
 
 ```bash
-ssh hpc-agent qstat -x 1234.pbsserver
+ssh hportalc qstat -x 1234.pbsserver
 ```
 
 ```bash
-ssh hpc-agent tail -n 50 logs/agent_cov.o1234
+ssh hportalc tail -n 50 logs/agent_cov.o1234
 ```
 
 ## 2. Download the outputs
@@ -115,7 +115,7 @@ ssh hpc-agent tail -n 50 logs/agent_cov.o1234
 The agent downloads only the small table it needs:
 
 ```bash
-rsync -av hpc-agent:coverage_v1/contig_coverage.tsv results/coverage_v1/
+rsync -av hportalc:coverage_v1/contig_coverage.tsv results/coverage_v1/
 ```
 
 It should not pull the BAM unless asked. A multi-GB download passes through the
@@ -131,7 +131,7 @@ low-coverage contigs as likely contaminants. It writes
 **new, versioned directory**:
 
 ```bash
-rsync -av results/curation_v1/ hpc-agent:curation_v1/
+rsync -av results/curation_v1/ hportalc:curation_v1/
 ```
 
 The versioned name is a deliberate habit. The gate blocks `--delete`, but an
@@ -166,18 +166,18 @@ samtools faidx --fai-idx "$OUT/asm.fasta.fai" "$WORK/assembly/asm.fasta" \
 ```
 
 ```bash
-rsync -av hpc_jobs/agent_filter.sh hpc-agent:jobs/
+rsync -av hpc_jobs/agent_filter.sh hportalc:jobs/
 ```
 
 ```bash
-ssh hpc-agent qsub jobs/agent_filter.sh
+ssh hportalc qsub jobs/agent_filter.sh
 ```
 
 If there were no local step in between, the agent could queue both jobs at
 once, with the second waiting for the first to succeed:
 
 ```bash
-ssh hpc-agent qsub -W depend=afterok:1234.pbsserver jobs/agent_filter.sh
+ssh hportalc qsub -W depend=afterok:1234.pbsserver jobs/agent_filter.sh
 ```
 
 ## What you see as the human

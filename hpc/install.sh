@@ -93,5 +93,5 @@ Next steps (by hand):
 
 3. Protect your input data:  $REPO/hpc/protect_data.sh DIR...   (dry run by default)
 
-4. From your PC, run:  ssh hpc-agent help
+4. From your PC, run:  ssh hportalc help
 EOF

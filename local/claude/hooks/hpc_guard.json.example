@@ -1,5 +1,5 @@
 {
-  "agent_alias": "hpc-agent",
+  "agent_alias": "hportalc",
   "allow_other_hosts": false,
   "gate_conf": "~/.config/agent_gate/agent_gate.conf",
   "checker": "/path/to/hportalc/hpc/bin/check_job_script.sh"

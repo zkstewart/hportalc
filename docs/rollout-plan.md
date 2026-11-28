@@ -30,21 +30,21 @@ only move on once each one behaves as expected.
 
 Install per hpc-setup.md, then from your PC (not the agent):
 
-- [ ] `ssh hpc-agent help` → help text.
-- [ ] `ssh hpc-agent` (no command) → DENIED.
-- [ ] `ssh hpc-agent 'ls; id'`, `ssh hpc-agent bash`, `ssh hpc-agent rm x` → DENIED.
-- [ ] `ssh -t hpc-agent help` → no TTY (restrict) and still only the gate.
-- [ ] `rsync -av templates/agent_job_template.sh hpc-agent:jobs/` → file appears in `~/agent_jobs/jobs/`.
-- [ ] `rsync -av --delete somedir/ hpc-agent:jobs/` → refused by the gate and `rrsync`.
-- [ ] `rsync -avL hpc-agent:jobs/ ./` (or uploading a symlink and reading it via `cat`) → refused by the gate / munged by `rrsync`.
-- [ ] `ssh hpc-agent check jobs/agent_job_template.sh` → OK (after editing the CHANGE_ME name).
+- [ ] `ssh hportalc help` → help text.
+- [ ] `ssh hportalc` (no command) → DENIED.
+- [ ] `ssh hportalc 'ls; id'`, `ssh hportalc bash`, `ssh hportalc rm x` → DENIED.
+- [ ] `ssh -t hportalc help` → no TTY (restrict) and still only the gate.
+- [ ] `rsync -av templates/agent_job_template.sh hportalc:jobs/` → file appears in `~/agent_jobs/jobs/`.
+- [ ] `rsync -av --delete somedir/ hportalc:jobs/` → refused by the gate and `rrsync`.
+- [ ] `rsync -avL hportalc:jobs/ ./` (or uploading a symlink and reading it via `cat`) → refused by the gate / munged by `rrsync`.
+- [ ] `ssh hportalc check jobs/agent_job_template.sh` → OK (after editing the CHANGE_ME name).
 - [ ] Submit a trivial job (`sleep 60; echo hi`) with tiny resources; `qstat`; read the log.
-- [ ] `ssh hpc-agent qdel <one of YOUR non-agent jobs>` → DENIED.
-- [ ] `ssh hpc-agent cat /etc/passwd` → DENIED; `cat` of a big file → DENIED.
+- [ ] `ssh hportalc qdel <one of YOUR non-agent jobs>` → DENIED.
+- [ ] `ssh hportalc cat /etc/passwd` → DENIED; `cat` of a big file → DENIED.
 - [ ] Submit a script containing `rm -rf` or `chmod` → DENIED with reasons.
 - [ ] Protected data: from a normal shell, `touch` a file in a protected dir → Permission denied.
 - [ ] Check `~/.agent_gate/gate.log` and `ledger.tsv` recorded all of the above.
-- [ ] Locking works on your home filesystem: the first `ssh hpc-agent qsub …` succeeds.
+- [ ] Locking works on your home filesystem: the first `ssh hportalc qsub …` succeeds.
       If every `qsub` is refused with "timed out waiting for qsub lock", `flock` isn't
       supported there (e.g. an NFS mount without locking). Nothing was submitted, but
       tell whoever maintains the gate.

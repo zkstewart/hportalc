@@ -97,5 +97,5 @@ Locally, Claude Code keeps its own transcript of every command it ran.
 
 Delete (or comment out) the agent's line in `~/.ssh/authorized_keys` on the HPC.
 That takes effect for new connections immediately. To also cut an existing
-multiplexed connection, run `ssh -O exit hpc-agent` locally, or kill the user's
+multiplexed connection, run `ssh -O exit hportalc` locally, or kill the user's
 `sshd` session for that key on the HPC.
