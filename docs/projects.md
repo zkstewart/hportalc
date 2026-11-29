@@ -30,7 +30,7 @@ What the gate **enforces**:
 - `qsub` and `check` only accept scripts under `projects/<project>/jobs/`, and
   only for projects listed in `PROJECTS` in `agent_gate.conf`.
 - Jobs are submitted from `projects/<project>/logs/`, so PBS writes their output
-  there unless the script sets `-o`/`-e`.
+  there. `#PBS -o`/`-e` are rejected, because PBS writes those files outside the sandbox.
 - At most `MAX_ACTIVE_JOBS_PER_PROJECT` queued or running jobs per project
   (default 5). An optional overall cap, `MAX_ACTIVE_JOBS`, applies across all
   projects (default 0, meaning no overall cap).
@@ -43,7 +43,6 @@ What the gate **enforces**:
 What is **convention** (the agent follows it because its `CLAUDE.md` says so):
 
 - inputs live in `projects/<project>/data/` and are read-only;
-- jobs write their outputs under `projects/<project>/workdir/`;
 - job names include the project: `#PBS -N agent_<project>_<step>`. Then
   `qstat` shows which project each job belongs to, and log files are easy to match up;
 - a session only cancels (`qdel`) its own project's jobs.

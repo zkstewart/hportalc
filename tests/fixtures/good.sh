@@ -6,6 +6,5 @@
 #PBS -P PROJ01
 #PBS -j oe
 set -euo pipefail
-# comments may say rm -rf safely
-rm tmp.txt
+# one line of real work
 samtools view in.bam > out.sam

@@ -47,8 +47,9 @@ the inputs in `data/`, then make them read-only (dry run first, then `--apply`):
 ~/hportalc/hpc/protect_data.sh /scratch/<HPC_USER>/agent_work/projects/sampleA/data
 ```
 
-Protecting the inputs matters because they sit inside `STAGE_DIR`. Otherwise
-an upload with the same name, or a buggy job, could overwrite them. Protect
+Protecting the inputs matters because they sit inside `STAGE_DIR`. Jobs can't
+write there (the sandbox confines them to `workdir/`), but an upload with the
+same name could overwrite them. Protect
 `data/`, not the whole project folder, or `workdir/` would become read-only too.
 
 In the agent's `CLAUDE.md`, the "This session" section says
@@ -103,12 +104,13 @@ What happens at each step:
 - **Upload:** the local hook validates the script before it leaves the PC. On
   the HPC, `rrsync` only lets it land under `agent_work/`.
 - **Check:** runs the same validation `qsub` will run: resource caps, the
-  `agent_` prefix, `set -u`, no `chmod`, and so on. It's optional, but it
+  `agent_` prefix, `set -u`, no `-o`/`-e`, and so on. It's optional, but it
   gives a clear list of problems without submitting anything.
 - **Submit:** the gate checks that `sampleA` is a listed project with fewer than
   `MAX_ACTIVE_JOBS_PER_PROJECT` jobs running. Then it snapshots the script,
-  validates the snapshot, submits it from `projects/sampleA/logs/` and records
-  it in the ledger. It prints the job ID, e.g. `1234.pbsserver`.
+  validates the snapshot, stores a read-only copy, and submits a wrapper that
+  runs that copy inside the sandbox, from `projects/sampleA/logs/`. It records
+  the job in the ledger and prints its ID, e.g. `1234.pbsserver`.
 
 While the job runs, the agent checks every few minutes at most:
 
@@ -199,7 +201,9 @@ ssh hportalc qsub -W depend=afterok:1234.pbsserver projects/sampleA/jobs/agent_s
   - `~/.agent_gate/gate.log` has every request, allowed or denied;
   - `~/.agent_gate/ledger.tsv` lists both jobs, and `ssh hportalc jobs sampleA`
     shows them by project;
-  - `~/.agent_gate/submitted/1234.sh` is an exact copy of what actually ran.
+  - `~/.agent_gate/submitted/1234.pbsserver.sh` is an exact copy of the script,
+    `1234.pbsserver.wrapper.sh` the sandbox wrapper PBS ran, and
+    `~/.agent_gate/scripts/<sha256>.sh` the read-only copy it executed.
 - **Final layout:**
 
   ```

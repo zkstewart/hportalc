@@ -11,10 +11,10 @@
 #   * on the local PC, by the Claude Code hook before upload (an early warning).
 #
 # Jobs run under sandbox_exec, which stops every write outside the project's
-# workdir, so this checks what the sandbox can't: resources and PBS options,
-# `set -u`, syntax, and the short DENY_PATTERNS list (permission changes).
+# workdir, so this checks what the sandbox can't: resources and PBS options
+# (including -o/-e, which PBS writes outside the sandbox), `set -u` and syntax.
 #
-# The policy (limits, denylist) lives in agent_gate.conf; see config/agent_gate.conf.example.
+# The policy (limits, allowed options) lives in agent_gate.conf; see config/agent_gate.conf.example.
 
 set -uo pipefail
 
@@ -41,9 +41,8 @@ source "$CONF"
 : "${STAGE_DIR:?config must set STAGE_DIR}"
 STAGE_DIR="${STAGE_DIR%/}"
 
-declare -p DENY_PATTERNS >/dev/null 2>&1 || DENY_PATTERNS=()
 declare -p ALLOWED_W_DIRECTIVES >/dev/null 2>&1 || ALLOWED_W_DIRECTIVES=(depend)
-declare -p ALLOWED_PBS_OPTS >/dev/null 2>&1 || ALLOWED_PBS_OPTS=(N l P j o e W J)
+declare -p ALLOWED_PBS_OPTS >/dev/null 2>&1 || ALLOWED_PBS_OPTS=(N l P j W J)
 declare -p ALLOWED_QUEUES >/dev/null 2>&1 || ALLOWED_QUEUES=()
 declare -p ALLOWED_RESOURCES >/dev/null 2>&1 || ALLOWED_RESOURCES=(walltime ncpus mem select mpiprocs ompthreads jobfs ngpus)
 REQUIRE_NOUNSET="${REQUIRE_NOUNSET:-1}"
@@ -207,17 +206,6 @@ parse_resource_list() {   # e.g. "walltime=12:00:00,mem=8G" or "select=2:ncpus=4
     done
 }
 
-check_output_path() {   # -o / -e must stay inside STAGE_DIR (or be relative, which lands in projects/<project>/logs)
-    local opt="$1" p="$2"
-    if [[ -z "$p" ]]; then
-        reject "#PBS $opt requires a path"
-    elif [[ "$p" == *..* || "$p" == *:* || "$p" == *~* || "$p" == *\$* ]]; then
-        reject "#PBS $opt path '$p' must not contain '..', 'host:', '~', or '\$'"
-    elif [[ "$p" == /* && "$p" != "$STAGE_DIR"/* ]]; then
-        reject "#PBS $opt path '$p' must be inside $STAGE_DIR"
-    fi
-}
-
 check_w_directive() {   # validate comma-separated attr=val list in #PBS -W
     local val="$1"
     [[ -n "$val" ]] || { reject "#PBS -W requires a value"; return; }
@@ -267,6 +255,10 @@ while IFS= read -r line || [[ -n "$line" ]]; do
                 i=$((i + 1)); continue ;;
             z)
                 reject "-z suppresses the job ID, which the gate needs for its ledger"
+                i=$((i + 1)); continue ;;
+            o|e)
+                reject "#PBS -$opt is not allowed: PBS writes that file itself, outside the sandbox. Leave it out (output goes to projects/<project>/logs/)"
+                if [[ -z "$val" && "${toks[i+1]:-}" != -* ]]; then i=$((i + 1)); fi
                 i=$((i + 1)); continue ;;
             S)
                 reject "custom job shell (-S) is not allowed"
@@ -323,8 +315,6 @@ while IFS= read -r line || [[ -n "$line" ]]; do
                 fi ;;
             W)
                 check_w_directive "$val" ;;
-            o|e)
-                check_output_path "-$opt" "$val" ;;
             P)
                 [[ "$val" =~ ^[A-Za-z0-9_.-]+$ ]] || reject "invalid project code in #PBS -P '$val'" ;;
             j)
@@ -374,7 +364,7 @@ if (( has_array )); then
 fi
 
 # ---------------------------------------------------------------------------
-# Content denylist + nounset check (joins backslash continuations; zero forks)
+# nounset check (joins backslash continuations; zero forks)
 # ---------------------------------------------------------------------------
 lineno=0
 logical=""
@@ -385,16 +375,10 @@ has_nounset=0
 nounset_re='(^|[;&|[:space:]])set[[:space:]]+([^;&|]*[[:space:]])?((-[A-Za-z]*u[A-Za-z]*)|(-o[[:space:]]+nounset))([[:space:];&|]|$)'
 shebang_u_re='^#!.*/(env[[:space:]]+)?(ba)?sh[[:space:]]+-[A-Za-z]*u'
 
-check_logical_line() {
-    local lno="$1" text="$2" pat
-    if [[ "$text" =~ $nounset_re ]]; then
+check_logical_line() {   # check_logical_line LINENO TEXT
+    if [[ "$2" =~ $nounset_re ]]; then
         has_nounset=1
     fi
-    for pat in ${DENY_PATTERNS[@]+"${DENY_PATTERNS[@]}"}; do
-        if [[ "$text" =~ $pat ]]; then
-            reject "line $lno matches denied pattern /$pat/: ${text#"${text%%[![:space:]]*}"}"
-        fi
-    done
 }
 
 while IFS= read -r raw || [[ -n "$raw" ]]; do

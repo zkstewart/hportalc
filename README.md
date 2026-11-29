@@ -28,8 +28,8 @@ logs**, while making it hard to:
                                                       │   check / qsub → check_job_script.sh │
                                                       │   qstat, qdel (own jobs), jobs       │
                                                       │   ls/head/tail/cat (read roots only) │
-                                                      │   anything else → DENIED + logged    │
                                                       │   run → short shell cmd, sandboxed   │
+                                                      │   anything else → DENIED + logged    │
                                                       │         │ qsub (wrapped in sandbox)  │
                                                       │         ▼                            │
                                                       │  PBS job on a compute node           │
@@ -44,8 +44,8 @@ There are five layers. Each one assumes the others might fail:
 |---|---|---|---|
 | Restricted SSH key + `agent_gate.sh` | HPC | Any command not on the allowlist: shells, `rm`, compute on the login node | **Enforced by sshd.** The main control. |
 | Sandbox (`sandbox_exec`, Linux Landlock) | HPC: every job and every `run` command | Any write, truncation, rename or deletion outside the project's `workdir/`, by any tool; reads outside the configured folders; TCP except the ports you allow (so no ssh back to the login node) | **Enforced by the kernel**, from outside the job. See [docs/sandbox.md](docs/sandbox.md) |
-| `check_job_script.sh` policy | HPC (run by the gate before `qsub`) | Oversized jobs, missing limits, disallowed PBS options, missing `set -u`, `chmod` and friends in scripts; too many jobs at once | Enforced; its `chmod` pattern is only a speed bump |
-| Read-only input data | HPC filesystem | Deletion or overwrite of inputs by *anything*, including a job | **Enforced by the kernel**, but your own account can undo it |
+| `check_job_script.sh` policy | HPC (run by the gate before `qsub`) | Oversized jobs, missing limits, disallowed PBS options (including `-o`/`-e`, which PBS writes outside the sandbox), missing `set -u`; too many jobs at once | Enforced |
+| Read-only input data (`protect_data.sh`) | HPC filesystem | Overwriting inputs in `data/` by an upload (uploads aren't sandboxed); a second layer against jobs and human mistakes | **Enforced by the kernel**, but your own account (or a `chmod`) can undo it |
 | Permission rules + `hpc_guard.py` | Local PC | Using your personal key or alias, `scp`, odd `ssh` options; catches bad job scripts before upload | Convenience and early warning |
 
 See [docs/threat-model.md](docs/threat-model.md) for what this does **not** protect against.
@@ -56,7 +56,7 @@ See [docs/threat-model.md](docs/threat-model.md) for what this does **not** prot
 |---|---|---|
 | `hpc/bin/agent_gate.sh` | HPC: `~/.local/share/agent_gate/bin/` | The forced command. Parses the requested command and runs only allowlisted actions. |
 | `hpc/bin/sandbox_exec` | HPC: `~/.local/share/agent_gate/bin/` | Runs a command that can write only inside given folders (Landlock). The gate wraps every job and `run` command in it. |
-| `hpc/bin/check_job_script.sh` | HPC (and used locally by the hook) | Validates a PBS script: name prefix, resource caps, allowed directives, `set -u`, a short denylist. |
+| `hpc/bin/check_job_script.sh` | HPC (and used locally by the hook) | Validates a PBS script: name prefix, resource caps, allowed directives, `set -u`. |
 | `hpc/install.sh` | run on HPC | Copies the scripts, creates config and directories, prints the `authorized_keys` line. Never edits `authorized_keys` and never touches data. |
 | `hpc/protect_data.sh` | run on HPC | Makes data directories read-only (dry run by default; `--undo` reverses). |
 | `config/agent_gate.conf.example` | HPC: `~/.config/agent_gate/agent_gate.conf` (and a copy locally) | All limits and paths in one place. |
@@ -66,7 +66,7 @@ See [docs/threat-model.md](docs/threat-model.md) for what this does **not** prot
 | `local/claude/hooks/hpc_guard.json.example` | next to the hook, as `hpc_guard.json` | Hook config: alias name and the paths to the config and checker. |
 | `local/claude/CLAUDE.md.example` | the project's `CLAUDE.md` | Instructions telling the agent how to use the HPC. |
 | `templates/agent_job_template.sh` | used by the agent | Starting point for job scripts, based on your PBS template. |
-| `tests/` | local only | Mock PBS commands and tests for the gate, checker and hook. Run with `tests/run_tests.sh`. |
+| `tests/` | local only | Mock PBS commands and tests for the gate, checker, `sandbox_exec` (against real Landlock), `install.sh`, `protect_data.sh` and the hook. Run with `tests/run_tests.sh`. |
 | `docs/` | reading | Setup guides and rollout plan (below). |
 
 ## Documentation

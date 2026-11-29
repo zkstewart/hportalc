@@ -118,7 +118,9 @@ Next steps (by hand):
 
    Optionally restrict where it can connect from by adding  from="YOUR.PUBLIC.IP"  before command=.
 
-2. Review $CONF (PROJECTS, limits, READ_ROOTS, absolute PBS paths if any were MISSING above).
+2. Review $CONF: PROJECTS, limits, SANDBOX_READ_ROOTS (the system and tool folders jobs
+   may read; the gate refuses to start without it), and absolute PBS paths if any
+   were MISSING above.
 
 3. Protect your input data:  $REPO/hpc/protect_data.sh DIR...   (dry run by default)
 

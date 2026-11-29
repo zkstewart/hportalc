@@ -106,7 +106,7 @@ This creates:
 | Path | Contents | Agent can write? |
 |---|---|---|
 | `~/.local/share/agent_gate/bin/` | `agent_gate.sh`, `check_job_script.sh`, `sandbox_exec` | no |
-| `~/.config/agent_gate/agent_gate.conf` | limits, paths, denylist | no |
+| `~/.config/agent_gate/agent_gate.conf` | limits, paths, sandbox settings | no |
 | `~/agent_jobs/` | `STAGE_DIR`: everything the agent can upload to (moves with `STAGE_DIR`, step 5) | yes (via rsync) |
 | `~/agent_jobs/projects/<project>/jobs/` | job scripts, one folder per project listed in `PROJECTS` | yes |
 | `~/agent_jobs/projects/<project>/logs/` | PBS stdout/stderr for that project (default output location) | yes |
@@ -201,8 +201,9 @@ nano ~/.config/agent_gate/agent_gate.conf
   no total). How many projects you keep busy at once is up to you.
 - Other `MAX_*`: match your HPC's limits and your own comfort level. The
   defaults are 48h, 24 cpus and 220G per job.
-- `READ_ROOTS`: add directories the agent should be able to `ls`/`tail`, such as
-  the pipeline work directory. Leave out raw data directories unless needed.
+- `READ_ROOTS`: extra directories the agent may read besides `STAGE_DIR`, with
+  `ls`/`cat`/`head`/`tail` and from inside jobs and `run`. Project inputs and
+  workdirs already live in `STAGE_DIR`, so usually leave it as it is.
 - `SANDBOX_READ_ROOTS` (required): the folders jobs and `run` may read besides
   `STAGE_DIR` and `READ_ROOTS`: system folders, the cluster's software tree, and
   the tool folders and shell profile files in your home that jobs use. Every job
@@ -215,7 +216,7 @@ nano ~/.config/agent_gate/agent_gate.conf
   commands on the login node (`ssh hportalc run PROJECT ...`), capped in time,
   CPU, memory and output. Set `ENABLE_RUN=0` if your site's policy rules out
   even that.
-- `DENY_PATTERNS` (permission changes only) / `ALLOWED_PBS_OPTS` / `ALLOWED_RESOURCES` / `REQUIRE_NOUNSET`:
+- `ALLOWED_PBS_OPTS` / `ALLOWED_RESOURCES` / `REQUIRE_NOUNSET`:
   adjust if your pipeline needs additional PBS options, queues (`ALLOWED_QUEUES`),
   or resource keys.
 
@@ -381,7 +382,7 @@ The hook, its checker and the gate config stay where they are (this repo and
 
 | Rule set | Commands | Why |
 |---|---|---|
-| allow | `ssh hportalc help/jobs/check/qstat/ls/head/tail/cat` | Read-only, so no prompt needed |
+| allow | `ssh hportalc help/jobs/check/qstat/ls/head/tail/cat/run` | Read-only, or (`run`) sandboxed and capped, so no prompt needed |
 | ask | `ssh hportalc qsub/qdel`, `rsync` | You approve each submission while trialling. Move `qsub` to allow once you trust the setup. |
 | deny | `ssh hpc`, `scp`, `sftp`, `ssh-add`, `ssh-keygen`; reading or editing `~/.ssh`, the gate config and this repo | Keeps the agent off your personal access and its own rules |
 
@@ -396,8 +397,12 @@ Change `ssh hpc` in the deny list to your personal alias.
   and `rsync -e/--rsh/--rsync-path`;
 - blocks commands mentioning `~/.ssh`, `ssh-add`, `ssh-keygen`;
 - blocks `ssh`/`rsync` hidden in `$( )`, backticks, `bash -c`, `xargs`, etc.;
-- **before an upload**, runs `check_job_script.sh` on each `.sh` being sent and
-  blocks the upload if a script would be rejected on the HPC.
+- **before an upload**, runs `check_job_script.sh` on each `.sh` bound for
+  `projects/<project>/jobs/` and blocks the upload if a script would be rejected
+  on the HPC. Other files, helper scripts included, upload unchecked: jobs run
+  sandboxed, so what they call can't write outside the workdir;
+- allows `$( )` inside single quotes, as in `ssh hportalc run P 'wc -l $(ls)'`:
+  that text is expanded on the HPC, inside the sandbox, not on your PC.
 
 Test it without the HPC, from this repo's directory:
 

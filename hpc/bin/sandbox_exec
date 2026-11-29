@@ -9,13 +9,15 @@ Options:
   --write DIR         writable directory (repeatable); everything below it may be
                       created, changed, renamed or deleted
   --write-env VAR     like --write, for the directory named by $VAR at run time
-                      (skipped when VAR is unset or not a directory; e.g. TMPDIR)
-  --read DIR          readable directory (repeatable). Without any --read, the
-                      whole filesystem stays readable; with one or more, reading
-                      and executing are limited to these and the --write dirs
+                      (skipped when VAR is unset, not a directory, /, or $HOME
+                      or above it; e.g. TMPDIR)
+  --read PATH         readable directory or file (repeatable). Without any --read,
+                      the whole filesystem stays readable; with one or more,
+                      reading and executing are limited to these and the --write
+                      dirs. A PATH missing on this machine is skipped, so one
+                      list can serve login and compute nodes
   --connect-port N    allow outgoing TCP connections to port N (repeatable).
                       All other TCP connects and all TCP binds are refused
-  --no-net-limit      don't restrict TCP at all
   --min-abi N         refuse to run (exit 3) unless the kernel's Landlock ABI is >= N
   --cpu-seconds N     RLIMIT_CPU for the command (each process)
   --mem-bytes N       RLIMIT_AS for the command (each process)
@@ -78,7 +80,7 @@ def landlock_abi():
 
 
 def parse(argv):
-    o = dict(write=[], write_env=[], read=[], ports=[], net_limit=True, min_abi=1,
+    o = dict(write=[], write_env=[], read=[], ports=[], min_abi=1,
              cpu=None, mem=None, cache=None, cmd=None)
     i = 0
     takes = {"--write": "write", "--write-env": "write_env", "--read": "read", "--connect-port": "ports",
@@ -88,10 +90,6 @@ def parse(argv):
         if a == "--":
             o["cmd"] = argv[i + 1:]
             break
-        if a == "--no-net-limit":
-            o["net_limit"] = False
-            i += 1
-            continue
         if a in takes:
             if i + 1 >= len(argv):
                 die(f"{a} needs a value")
@@ -121,6 +119,19 @@ def real_dir(p, what):
     return r
 
 
+def real_read(p):
+    """Resolved --read path, or None if it doesn't exist here (skipped)."""
+    r = os.path.realpath(p)
+    if r == "/":
+        die("refusing / as a --read path")
+    return r if os.path.exists(r) else None
+
+
+def is_home_or_above(p):
+    home = os.path.realpath(os.path.expanduser("~"))
+    return home == p or home.startswith(p.rstrip("/") + "/")
+
+
 def add_path_rule(rs, path, rights):
     if not os.path.isdir(path):
         rights &= FILE_RIGHTS
@@ -139,20 +150,21 @@ def main():
         return
     o = parse(sys.argv[1:])
     abi = landlock_abi()
-    need = max(o["min_abi"], 3)                   # TRUNCATE (ABI 3) is needed to stop `> file` truncation
-    if o["net_limit"]:
-        need = max(need, 4)
+    need = max(o["min_abi"], 4)                   # TRUNCATE (ABI 3) and TCP rules (ABI 4)
     if abi < need:
         die(f"this kernel's Landlock ABI is {abi or 'unavailable'}, need >= {need}; refusing to run unprotected", 3)
 
     writes = [real_dir(d, "--write") for d in o["write"]]
     for var in o["write_env"]:
         v = os.environ.get(var, "")
-        if v and os.path.isdir(v) and os.path.realpath(v) != "/":
-            writes.append(os.path.realpath(v))
+        r = os.path.realpath(v) if v else ""
+        if r and os.path.isdir(r) and r != "/" and not is_home_or_above(r):
+            writes.append(r)
     if not writes:
         die("no writable directory given")
-    reads = [real_dir(d, "--read") for d in o["read"]]
+    reads = [r for r in (real_read(d) for d in o["read"]) if r]
+    if o["read"] and not reads:
+        die("none of the --read paths exist here")
 
     if o["cache"]:
         c = os.path.realpath(o["cache"])
@@ -164,11 +176,8 @@ def main():
 
     write_rights = WRITE_FILE | REMOVE_DIR | REMOVE_FILE | MAKE_ALL | REFER | TRUNCATE
     handled_fs = write_rights | (READ_RIGHTS if reads else 0)
-    attr = RulesetAttr(handled_fs, 0, 0)
-    size = 8
-    if o["net_limit"]:
-        attr.handled_access_net = NET_BIND_TCP | NET_CONNECT_TCP
-        size = 16
+    attr = RulesetAttr(handled_fs, NET_BIND_TCP | NET_CONNECT_TCP, 0)
+    size = 16
     if abi >= 6:
         attr.scoped = SCOPE_SIGNAL | SCOPE_ABSTRACT_UNIX
         size = 24
@@ -176,18 +185,16 @@ def main():
     if rs < 0:
         die(f"cannot create Landlock ruleset: {os.strerror(ctypes.get_errno())}")
 
-    every = handled_fs | (READ_RIGHTS if reads else 0)
     for w in writes + ["/dev"]:
-        add_path_rule(rs, w, every)
+        add_path_rule(rs, w, handled_fs)
     for r in reads:
         add_path_rule(rs, r, READ_RIGHTS)
-    if o["net_limit"]:
-        for p in o["ports"]:
-            if not 0 < p < 65536:
-                die(f"bad port {p}")
-            rule = NetPort(NET_CONNECT_TCP, p)
-            if libc.syscall(SYS_ADD, ctypes.c_int(rs), ctypes.c_int(RULE_NET_PORT), ctypes.byref(rule), ctypes.c_uint32(0)) < 0:
-                die(f"cannot add rule for port {p}: {os.strerror(ctypes.get_errno())}")
+    for p in o["ports"]:
+        if not 0 < p < 65536:
+            die(f"bad port {p}")
+        rule = NetPort(NET_CONNECT_TCP, p)
+        if libc.syscall(SYS_ADD, ctypes.c_int(rs), ctypes.c_int(RULE_NET_PORT), ctypes.byref(rule), ctypes.c_uint32(0)) < 0:
+            die(f"cannot add rule for port {p}: {os.strerror(ctypes.get_errno())}")
 
     if o["cpu"] is not None:
         resource.setrlimit(resource.RLIMIT_CPU, (o["cpu"], o["cpu"]))

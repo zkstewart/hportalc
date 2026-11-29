@@ -13,7 +13,8 @@ only move on once each one behaves as expected.
 - [ ] Is there a policy on AI or LLM tools acting on your behalf, and on which data
       they may see (job logs and file listings are sent to the model provider)?
 - [ ] Can a separate service or project account be created for automated work,
-      with read-only group access to your data? (Strongest isolation; see threat-model.md.)
+      with read-only group access to your data? (Stronger isolation still: the agent's
+      account couldn't read or change your other data at all.)
 - [ ] Any limits on job submission rate, total queued jobs, or login-node commands
       that `agent_gate.conf` should reflect?
 - [ ] Are short, capped commands on the login node acceptable (the `run` verb: seconds
@@ -52,7 +53,7 @@ to `PROJECTS` first (setup.md, step 5).
 - [ ] Submit a trivial job (`sleep 60; echo hi`) with tiny resources; `qstat`; read the log.
 - [ ] `ssh hportalc qdel <one of YOUR non-agent jobs>` → DENIED.
 - [ ] `ssh hportalc cat /etc/passwd` → DENIED; `cat` of a big file → DENIED.
-- [ ] Submit a script containing `chmod` → DENIED with reasons.
+- [ ] Submit a script containing `#PBS -o /somewhere/x.log` → DENIED with reasons.
 - [ ] Protected data: from a normal shell, `touch` a file in a protected dir → Permission denied.
 - [ ] Check `~/.agent_gate/gate.log` and `ledger.tsv` recorded all of the above.
 - [ ] Locking works on your home filesystem: the first `ssh hportalc qsub …` succeeds.

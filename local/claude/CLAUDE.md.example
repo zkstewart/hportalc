@@ -44,7 +44,7 @@ other projects at the same time, so stay inside your own project's folders.
      (the `agent_` prefix is required; at most 63 characters)
    - explicit `walltime`, `ncpus`, `mem`
    - include `set -euo pipefail` (or `set -u`; bracket `conda activate`/`module load` with `set +u` ... `set -u` if needed)
-   - leave `-o`/`-e` out (output lands in `projects/<project>/logs/`)
+   - no `#PBS -o`/`-e` (they're rejected; output lands in `projects/<project>/logs/`)
    - always `cd` to your explicit step directory (`PBS_O_WORKDIR` is `projects/<project>/logs/`)
    - use absolute paths (stage directory + `projects/<project>/...`); write outputs
      only under `projects/<project>/workdir/`, and large scratch intermediates

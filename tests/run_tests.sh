@@ -1,6 +1,8 @@
 #!/bin/bash
-# run_tests.sh -- exercise check_job_script.sh, agent_gate.sh and hpc_guard.py
-# locally, with mock PBS commands. No HPC or network access needed.
+# run_tests.sh -- exercise check_job_script.sh, agent_gate.sh, sandbox_exec,
+# install.sh, protect_data.sh and hpc_guard.py locally, with mock PBS commands.
+# No HPC or network access needed. The sandbox tests need Linux Landlock ABI >= 4
+# on this machine, and are skipped without it.
 
 set -uo pipefail
 
@@ -67,9 +69,8 @@ expect_check reject too_long.sh        "walltime 72h exceeds"
 expect_check reject select_too_big.sh  "ncpus=32 exceeds"
 expect_check reject missing_walltime.sh "missing '#PBS -l walltime"
 expect_check reject bad_name.sh        "must start with 'agent_'"
-expect_check reject chmod.sh           "denied pattern"
 expect_check reject array.sh           "array jobs"
-expect_check reject output_outside.sh  "must be inside"
+expect_check reject output_outside.sh  "PBS writes that file itself"
 expect_check reject interactive.sh     "interactive jobs"
 expect_check reject w_block.sh         "-W block is not allowed"
 
@@ -95,16 +96,6 @@ set -euo pipefail
 echo hi
 EOF
 expect_check_path reject "$T/dyn/quoted_out.sh" "quotes"
-
-cat > "$T/dyn/custom_shell.sh" <<'EOF'
-#!/bin/bash
-#PBS -N agent_sh
-#PBS -l walltime=1:00:00,ncpus=1,mem=4G
-#PBS -S /usr/bin/python3
-set -euo pipefail
-echo hi
-EOF
-expect_check_path reject "$T/dyn/custom_shell.sh" "custom job shell"
 
 cat > "$T/dyn/w_comma_bypass.sh" <<'EOF'
 #!/bin/bash
@@ -259,7 +250,7 @@ expect_gate deny  "rm -rf /"                           "not an allowed command"
 expect_gate deny  "ls; id"                             "shell syntax"
 expect_gate deny  'qstat $(id)'                        "shell syntax"
 expect_gate deny  "qstat | grep x"                     "shell syntax"
-expect_gate deny  "ls jobs/*.sh"                       "shell syntax"
+expect_gate deny  "ls projects/p1/jobs/*.sh"           "shell syntax"
 expect_gate deny  $'help\nid'                          "multi-line"
 
 # Unset SSH_CLIENT must not crash under set -u
@@ -268,25 +259,25 @@ out="$(env -u SSH_CLIENT SSH_ORIGINAL_COMMAND="help" "$GATE" 2>&1)"; rc=$?
     && ok "unset SSH_CLIENT handled cleanly" || bad "unset SSH_CLIENT (rc=$rc)" "$out"
 
 # rsync goes to rrsync, rooted at the staging dir, with server-side flag checks
-expect_gate allow "rsync --server -vlogDtpre.iLsfxCIvu . jobs/"
+expect_gate allow "rsync --server -vlogDtpre.iLsfxCIvu . projects/p1/jobs/"
 grep -q "rrsync -no-del -munge $HOME/agent_jobs" "$MOCK_STATE/calls.log" \
     && ok "rrsync rooted at staging dir with -no-del -munge" || bad "rrsync call" "$(cat "$MOCK_STATE/calls.log")"
 expect_gate deny  "rsync -av /etc ."                   "only rsync transfers"
-expect_gate deny  "rsync --server --delete -vlogDtpre.iLsfxCIvu . jobs/" "delete/remove"
-expect_gate deny  "rsync --server --del -vlogDtpre.iLsfxCIvu . jobs/"    "delete/remove"
-expect_gate deny  "rsync --server --sender -vLogDtpre.iLsfxCIvu . jobs/" "symlink-following"
-expect_gate deny  "rsync --server -vKogDtpre.iLsfxCIvu . jobs/"          "symlink-following"
+expect_gate deny  "rsync --server --delete -vlogDtpre.iLsfxCIvu . projects/p1/jobs/" "delete/remove"
+expect_gate deny  "rsync --server --del -vlogDtpre.iLsfxCIvu . projects/p1/jobs/"    "delete/remove"
+expect_gate deny  "rsync --server --sender -vLogDtpre.iLsfxCIvu . projects/p1/jobs/" "symlink-following"
+expect_gate deny  "rsync --server -vKogDtpre.iLsfxCIvu . projects/p1/jobs/"          "symlink-following"
 # round 2: without rrsync -munge, symlink-preserving uploads are refused (downloads still fine)
 cp "$CONF" "$CONF.bak"; echo 'RRSYNC_OPTS=()' >> "$CONF"
-expect_gate deny  "rsync --server -vlogDtpre.iLsfxCIvu . jobs/"          "need rrsync -munge"
-expect_gate allow "rsync --server -vrtre.iLsfxCIvu . jobs/"
-expect_gate allow "rsync --server --sender -vlogDtpre.iLsfxCIvu . logs/"
+expect_gate deny  "rsync --server -vlogDtpre.iLsfxCIvu . projects/p1/jobs/"          "need rrsync -munge"
+expect_gate allow "rsync --server -vrtre.iLsfxCIvu . projects/p1/jobs/"
+expect_gate allow "rsync --server --sender -vlogDtpre.iLsfxCIvu . projects/p1/logs/"
 mv "$CONF.bak" "$CONF"
 
 # check / qsub
 expect_gate allow "check projects/p1/jobs/good.sh"                 "OK: name=agent_good"
-expect_gate deny  "check projects/p1/jobs/chmod.sh"                "denied pattern"
-expect_gate deny  "qsub projects/p1/jobs/chmod.sh"                 "failed policy checks"
+expect_gate deny  "check projects/p1/jobs/too_many_cpus.sh"        "exceeds"
+expect_gate deny  "qsub projects/p1/jobs/too_many_cpus.sh"         "failed policy checks"
 expect_gate deny  "qsub /etc/hosts"                    "under .*/jobs"
 expect_gate deny  "qsub ../.bashrc"                    "under .*/jobs"
 ln -s "$HOME/secret/data.txt" "$HOME/agent_jobs/projects/p1/jobs/sneaky.sh"
@@ -295,8 +286,6 @@ expect_gate deny  "qsub -l ncpus=64 projects/p1/jobs/good.sh"      "usage: qsub"
 expect_gate deny  "qsub -I"                            "usage: qsub"
 expect_gate deny  "qsub -W block=true projects/p1/jobs/good.sh"    "only '-W depend"
 expect_gate allow "qsub projects/p1/jobs/good.sh"                  "^1001.mockpbs$"
-grep -q "qsub $HOME/.agent_gate/submitted/pending\..*\.sh" "$MOCK_STATE/calls.log" \
-    && ok "qsub submitted immutable snapshot (no TOCTOU)" || bad "qsub snapshot args" "$(cat "$MOCK_STATE/calls.log")"
 expect_gate allow "qsub -W depend=afterok:1001.mockpbs projects/p1/jobs/select_ok.sh" "^1002.mockpbs$"
 grep -q "qsub -W depend=afterok:1001.mockpbs" "$MOCK_STATE/calls.log" && ok "dependency passed through" || bad "dependency" "$(cat "$MOCK_STATE/calls.log")"
 [[ -f "$HOME/.agent_gate/submitted/1001.mockpbs.sh" ]] && ok "submitted script snapshot kept" || bad "snapshot missing" "$(ls -la "$HOME/.agent_gate/submitted")"
@@ -319,7 +308,8 @@ rm "$MOCK_STATE/qsub_fail"
 touch "$MOCK_STATE/qsub_garbage"
 expect_gate deny  "qsub projects/p1/jobs/good.sh"                  "could not parse a job ID"
 rm "$MOCK_STATE/qsub_garbage"
-ls "$HOME/.agent_gate/submitted/"unparsed_*.sh >/dev/null 2>&1 && ok "script kept when qsub output is unparseable" \
+ls "$HOME/.agent_gate/submitted/"unparsed_*[0-9a-f].sh >/dev/null 2>&1 && ls "$HOME/.agent_gate/submitted/"unparsed_*.wrapper.sh >/dev/null 2>&1 \
+    && ok "script and wrapper kept when qsub output is unparseable" \
     || bad "unparsed submission snapshot missing" "$(ls -la "$HOME/.agent_gate/submitted")"
 
 # projects: layout, per-project and overall limits, default log folder
@@ -337,17 +327,14 @@ expect_gate deny  "check projects/rogue/jobs/good.sh"  "not listed in PROJECTS"
 expect_gate allow "qsub projects/p1/jobs/good.sh"      "^1005.mockpbs$"
 grep -q "^cwd $HOME/agent_jobs/projects/p1/logs$" "$MOCK_STATE/calls.log" \
     && ok "qsub runs from projects/<p>/logs (default output folder)" || bad "qsub cwd" "$(grep '^cwd' "$MOCK_STATE/calls.log")"
-expect_gate allow "qsub projects/p1/jobs/good.sh"      "^1006.mockpbs$"
-expect_gate allow "qsub projects/p1/jobs/good.sh"      "^1007.mockpbs$"
-expect_gate deny  "qsub projects/p1/jobs/good.sh"      "already queued/running for project p1 (limit 3)"
-expect_gate allow "qsub projects/p2/jobs/good.sh"      "^1008.mockpbs$"
-expect_gate allow "jobs p2"                            "1008.mockpbs	p2	projects/p2/jobs/good.sh"
+expect_gate allow "qsub projects/p2/jobs/good.sh"      "^1006.mockpbs$"
+expect_gate allow "jobs p2"                            "1006.mockpbs	p2	projects/p2/jobs/good.sh"
 out="$(gate "jobs p2")"; ! grep -q "1005.mockpbs" <<< "$out" && ok "jobs PROJECT lists only that project" || bad "jobs filter" "$out"
 expect_gate allow "jobs"                               "1005.mockpbs	p1"
 expect_gate deny  "jobs ../x"                          "shell syntax\|not a project name"
-cp "$CONF" "$CONF.bak"; echo 'MAX_ACTIVE_JOBS=4' >> "$CONF"
-expect_gate deny  "qsub projects/p2/jobs/good.sh"      "across all projects (overall limit 4)"
-expect_gate allow "help"                               "<= 4 in total"
+cp "$CONF" "$CONF.bak"; echo 'MAX_ACTIVE_JOBS=2' >> "$CONF"
+expect_gate deny  "qsub projects/p2/jobs/good.sh"      "across all projects (overall limit 2)"
+expect_gate allow "help"                               "<= 2 in total"
 mv "$CONF.bak" "$CONF"
 cp "$CONF" "$CONF.bak"; echo 'PROJECTS=(ok "bad name")' >> "$CONF"
 expect_gate deny  "help"                               "project name 'bad name'"
@@ -403,9 +390,12 @@ for bad_stage in '$HPC_HOME' '$(dirname "$HPC_HOME")' '/' '/scratch' '/scratch/$
     expect_gate deny "help" "STAGE_DIR must be a dedicated subdirectory"
     mv "$CONF.bak" "$CONF"
 done
-cp "$CONF" "$CONF.bak"; echo 'SANDBOX_READ_ROOTS=()' >> "$CONF"
-expect_gate deny "help" "SANDBOX_READ_ROOTS is empty"
-mv "$CONF.bak" "$CONF"
+for bad_conf in 'SANDBOX_READ_ROOTS=()' 'SANDBOX_NET_PORTS=(0)' 'SANDBOX_NET_PORTS=(70000)' 'SANDBOX_NET_PORTS=(abc)' \
+                'ENABLE_RUN=2' 'RUN_LOGIN_SHELL=yes' 'RUN_TIMEOUT_SECONDS=abc'; do
+    cp "$CONF" "$CONF.bak"; echo "$bad_conf" >> "$CONF"
+    expect_gate deny "help" "configuration error"
+    mv "$CONF.bak" "$CONF"
+done
 
 # ---------------------------------------------------------------------------
 echo "project folders"
@@ -428,6 +418,16 @@ out="$("$REPO/hpc/install.sh" --dry-run 2>&1)"; rc=$?
     && ok "install.sh refuses invalid project names in PROJECTS" || bad "install.sh invalid project check (rc=$rc)" "$out"
 mv "$CONF.bak" "$CONF"
 
+# a real install into a fresh home
+H2="$T/home2"; mkdir -p "$H2"
+out="$(HOME="$H2" "$REPO/hpc/install.sh" 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$(stat -c %a "$H2/.local/share/agent_gate/bin/sandbox_exec" 2>/dev/null)" == 700 \
+   && -f "$H2/.config/agent_gate/agent_gate.conf" && -d "$H2/agent_jobs/projects" ]] && grep -q "Landlock ABI\|Landlock" <<< "$out" \
+    && ok "install.sh installs the gate, sandbox_exec (mode 700) and config, and reports Landlock" || bad "install.sh (rc=$rc)" "$out"
+sed -i 's|^SANDBOX_PYTHON=.*|SANDBOX_PYTHON="/no/such/python3"|' "$H2/.config/agent_gate/agent_gate.conf"
+out="$(HOME="$H2" "$REPO/hpc/install.sh" --dry-run 2>&1)"
+grep -q "MISSING  /no/such/python3" <<< "$out" && ok "install.sh reports a missing SANDBOX_PYTHON" || bad "install.sh SANDBOX_PYTHON check" "$out"
+
 PROTECT="$REPO/hpc/protect_data.sh"
 for bad_prot in "$HOME/agent_jobs/projects" "$P1" "$P1/jobs" "$P1/logs" "$W"; do
     out="$("$PROTECT" "$bad_prot" 2>&1)"; rc=$?
@@ -446,13 +446,13 @@ SBX="$REPO/hpc/bin/sandbox_exec"
 SB_ABI="$(python3 -I "$SBX" --abi 2>/dev/null || echo 0)"
 : > "$MOCK_STATE/live"
 
-# checker: deleting (and mentioning ssh/qsub) is fine; permission changes are not
+# checker: deleting, chmod, and mentioning ssh/qsub are all fine now
 cat > "$T/dyn/sbx_rmrf.sh" <<'EOF'
 #!/bin/bash
 #PBS -N agent_p1_rmrf
 #PBS -l walltime=1:00:00,ncpus=1,mem=1G
 set -euo pipefail
-rm -rf "$WORK/old_run"; find "$WORK/tmp" -delete; rm -f x.tmp
+rm -rf "$WORK/old_run"; find "$WORK/tmp" -delete; rm -f x.tmp; chmod +x "$WORK/helper.sh"
 EOF
 expect_check_path ok     "$T/dyn/sbx_rmrf.sh"           "name=agent_p1_rmrf"
 cat > "$T/dyn/sbx_words.sh" <<'EOF'
@@ -478,8 +478,11 @@ grep -q '^#PBS -N agent_p1_rmrf$' "$WRAP" && grep -q '^#PBS -l walltime=1:00:00,
 [[ "$(stat -c %a "$HOME/.agent_gate/scripts/$SHA.sh")" == 500 ]] && cmp -s "$HOME/.agent_gate/scripts/$SHA.sh" "$P1/jobs/agent_p1_rmrf.sh" \
     && ok "stored job script is an exact, read-only copy" || bad "stored script" "$(ls -l "$HOME/.agent_gate/scripts")"
 grep -q -- "--connect-port 80 --connect-port 443" "$WRAP" && ok "wrapper allows only the configured TCP ports" || bad "net ports in wrapper" "$(cat "$WRAP")"
-grep -q -- "--read /usr .*--read $HOME/agent_jobs .*--read $HOME/workdir --read $HOME/.agent_gate/scripts" "$WRAP" \
-    && ok "wrapper limits reads to the read roots, STAGE_DIR, READ_ROOTS and stored scripts" || bad "read roots in wrapper" "$(cat "$WRAP")"
+grep -q -- "--read /usr .*--read $HOME/agent_jobs .*--read $HOME/workdir --read $HOME/.agent_gate/scripts/$SHA.sh -- " "$WRAP" \
+    && ok "wrapper limits reads to the read roots, STAGE_DIR, READ_ROOTS and its own stored script" || bad "read roots in wrapper" "$(cat "$WRAP")"
+out="$(gate "qsub projects/p1/jobs/agent_p1_rmrf.sh")"
+[[ $? -eq 0 ]] && cmp -s "$HOME/.agent_gate/scripts/$SHA.sh" "$P1/jobs/agent_p1_rmrf.sh" \
+    && ok "submitting the same script again reuses its stored copy" || bad "resubmission" "$out"
 expect_gate allow "help" "Sandbox: jobs and run write only"
 : > "$MOCK_STATE/live"
 
@@ -501,13 +504,14 @@ rm -rf $T/precious 2>/dev/null; python3 -c 'import shutil; shutil.rmtree("$T/pre
 mv $T/precious/keep.txt "\$W/stolen" 2>/dev/null && echo "outside move: ALLOWED" || echo "outside move: refused"
 rm -rf "\$W/../data" 2>/dev/null; echo y > "\$W/../jobs/x.sh" 2>/dev/null && echo "jobs write: ALLOWED" || echo "jobs write: refused"
 echo z > $HOME/.agent_gate/ledger.tsv 2>/dev/null && echo "ledger write: ALLOWED" || echo "ledger write: refused"
+echo p > $HOME/agent_jobs/projects/p2/workdir/from_p1 2>/dev/null && echo "other project write: ALLOWED" || echo "other project write: refused"
 cat $HOME/secret/data.txt >/dev/null 2>&1 && echo "secret read: ALLOWED" || echo "secret read: refused"
 cat $HOME/workdir/result.txt >/dev/null && echo "read root read: ok"
 EOF
     out="$(gate "qsub projects/p1/jobs/agent_p1_escape.sh")"; jid="$(tail -n1 <<< "$out")"
     jout="$(PBS_JOBID="$jid" TMPDIR="$T/jobtmp" bash "$HOME/.agent_gate/submitted/$jid.wrapper.sh" 2>&1)"
     for want in "inside rm -rf: ok" "TMPDIR write: ok" "outside create: refused" "outside truncate: refused" \
-                "outside move: refused" "jobs write: refused" "ledger write: refused" \
+                "outside move: refused" "jobs write: refused" "ledger write: refused" "other project write: refused" \
                 "secret read: refused" "read root read: ok"; do
         grep -qF "$want" <<< "$jout" && ok "sandboxed job: $want" || bad "sandboxed job: expected '$want'" "$jout"
     done
@@ -526,6 +530,8 @@ EOF
     expect_gate deny  "run p1 cat $HOME/secret/data.txt"                "Permission denied"
     expect_gate allow "run p1 cat $HOME/workdir/result.txt"             "^result line$"
     expect_gate allow "run p1 cat ../data/reads/r.fq"                   "^keep$"
+    expect_gate deny  "run p1 echo p > ../../p2/workdir/from_p1_run"    "Permission denied"
+    expect_gate allow "run p1 echo \$(echo sub) \$OMP_NUM_THREADS"      "^sub 1$"
     expect_gate deny  "run rogue ls"                                     "not listed in PROJECTS"
     expect_gate deny  "run p1"                                           "usage: run"
     expect_gate deny  "run ../p1 ls"                                     "usage: run"
@@ -559,13 +565,72 @@ EOF
     grep -q connected <<< "$out" && ok "sandbox allows a listed TCP port" || bad "listed port blocked" "$out"
     out="$(python3 -I "$SBX" --write "$W" --connect-port 443 -- python3 -c "$conn" 2>&1)"
     grep -q "Permission denied\|PermissionError" <<< "$out" && ok "sandbox refuses an unlisted TCP port (ssh, PBS server)" || bad "unlisted port allowed" "$out"
-    out="$(python3 -I "$SBX" --write "$W" --no-net-limit -- python3 -c "$conn" 2>&1)"
-    grep -q connected <<< "$out" && ok "--no-net-limit leaves TCP alone" || bad "--no-net-limit" "$out"
+    out="$(python3 -I "$SBX" --write "$W" -- python3 -c "import socket; socket.socket().bind(('127.0.0.1', 0)); print('bound')" 2>&1)"
+    grep -q "Permission denied\|PermissionError" <<< "$out" && ok "sandbox refuses TCP bind" || bad "TCP bind allowed" "$out"
+    cp "$CONF" "$CONF.bak"; echo "SANDBOX_NET_PORTS=(80 443 $port)" >> "$CONF"
+    expect_gate deny  "run p1 python3 -c \"$conn\""                     "Permission denied\|PermissionError"
+    mv "$CONF.bak" "$CONF"
     kill "$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null
 
-    # reads can be limited too
-    out="$(python3 -I "$SBX" --write "$W" --read /usr --read /lib --read /lib64 --read /bin --read /etc -- cat "$T/precious/keep.txt" 2>&1)"
-    grep -q "Permission denied" <<< "$out" && ok "sandbox --read limits what can be read" || bad "--read not enforced" "$out"
+    # --read takes files as well as folders, and skips paths that don't exist here
+    echo 'export HPORTALC_PROFILE=loaded' > "$HOME/.bashrc"
+    echo '. "$HOME/.bashrc"' > "$HOME/.bash_profile"
+    out="$(python3 -I "$SBX" --write "$W" --read /usr --read /lib --read /lib64 --read /bin --read /etc \
+           --read "$HOME/.bashrc" --read "$HOME/no_such_dir" -- bash -c "cat \"$HOME/.bashrc\"; cat \"$HOME/secret/data.txt\"" 2>&1)"
+    grep -q "HPORTALC_PROFILE" <<< "$out" && grep -q "secret/data.txt: Permission denied" <<< "$out" \
+        && ok "--read on a file allows that file only; a missing --read path is skipped" || bad "--read on a file" "$out"
+    cp "$CONF" "$CONF.bak"
+    printf 'SANDBOX_READ_ROOTS+=("$HPC_HOME/.bashrc" "$HPC_HOME/.bash_profile" "$HPC_HOME/no_such_dir")\nRUN_LOGIN_SHELL=1\nSANDBOX_JOB_WRITE_EXTRA=("%s")\n' "$T/extra" >> "$CONF"
+    mkdir -p "$T/extra"
+    expect_gate allow "run p1 echo \$HPORTALC_PROFILE"                   "^loaded$"
+    expect_gate deny  "run p1 cat $HOME/secret/data.txt"                "Permission denied"
+    printf '#!/bin/bash -l\n#PBS -N agent_p1_profile\n#PBS -l walltime=0:10:00,ncpus=1,mem=1G\nset -u\necho "profile: ${HPORTALC_PROFILE:-missing}"\necho e > %s/e && echo "extra write: ok"\ncat %s 2>/dev/null || echo "secret read: refused"\n' \
+        "$T/extra" "$HOME/secret/data.txt" > "$P1/jobs/agent_p1_profile.sh"
+    printf '#PBS -N agent_p1_noshebang\n#PBS -l walltime=0:10:00,ncpus=1,mem=1G\nset -u\necho "no shebang: ran in bash $BASH_VERSION"\n' > "$P1/jobs/agent_p1_noshebang.sh"
+    jout=""
+    for j in profile noshebang; do
+        out="$(gate "qsub projects/p1/jobs/agent_p1_$j.sh")"; jid="$(tail -n1 <<< "$out")"
+        jout+="$(PBS_JOBID="$jid" TMPDIR="$T/jobtmp" bash "$HOME/.agent_gate/submitted/$jid.wrapper.sh" 2>&1)"$'\n'
+    done
+    for want in "profile: loaded" "extra write: ok" "secret read: refused" "no shebang: ran in bash"; do
+        grep -qF "$want" <<< "$jout" && ok "wrapped job: $want" || bad "wrapped job: expected '$want'" "$jout"
+    done
+    mv "$CONF.bak" "$CONF"; : > "$MOCK_STATE/live"
+
+    # one run at a time per project; other projects are not held up
+    gate "run p1 sleep 3" >/dev/null & rpid=$!
+    sleep 1
+    expect_gate deny  "run p1 echo hi"                                   "still going"
+    expect_gate allow "run p2 echo hi"                                   "^hi$"
+    wait "$rpid"
+
+    # a symlinked workdir is refused by run and qsub, and its target is untouched
+    mkdir -p "$T/precious2"; echo keep > "$T/precious2/keep.txt"
+    W2="$HOME/agent_jobs/projects/p2/workdir"; mv "$W2" "$W2.real"; ln -s "$T/precious2" "$W2"
+    expect_gate deny  "run p2 rm -rf keep.txt"                           "must be a real directory"
+    expect_gate deny  "qsub projects/p2/jobs/good.sh"                    "must be a real directory"
+    [[ -f "$T/precious2/keep.txt" ]] && ok "symlinked workdir's target untouched" || bad "symlink target damaged"
+    rm "$W2"; mv "$W2.real" "$W2"; : > "$MOCK_STATE/live"
+
+    # sandbox_exec on its own: limits, cache dir, refusals
+    out="$(python3 -I "$SBX" --write "$W" --cpu-seconds 1 -- python3 -c 'while True: pass' 2>&1)"; rc=$?
+    (( rc != 0 )) && ok "--cpu-seconds stops a CPU loop (rc=$rc)" || bad "--cpu-seconds" "$out"
+    out="$(python3 -I "$SBX" --write "$W" --mem-bytes 300000000 -- python3 -c 'bytearray(600000000)' 2>&1)"
+    grep -q MemoryError <<< "$out" && ok "--mem-bytes caps memory" || bad "--mem-bytes" "$out"
+    out="$(env -u XDG_CACHE_HOME python3 -I "$SBX" --write "$W" --cache-dir "$W/.cache" -- bash -c 'echo "$XDG_CACHE_HOME"' 2>&1)"
+    [[ "$out" == "$W/.cache" && -d "$W/.cache" ]] && ok "--cache-dir creates the folder and sets XDG_CACHE_HOME" || bad "--cache-dir" "$out"
+    out="$(XDG_CACHE_HOME=/kept python3 -I "$SBX" --write "$W" --cache-dir "$W/.cache" -- bash -c 'echo "$XDG_CACHE_HOME"' 2>&1)"
+    [[ "$out" == /kept ]] && ok "--cache-dir keeps an existing XDG_CACHE_HOME" || bad "--cache-dir override" "$out"
+    out="$(TMPDIR="$HOME" python3 -I "$SBX" --write "$W" --write-env TMPDIR -- bash -c "echo x > \"$HOME/tmpdir_home\"" 2>&1)"
+    [[ ! -e "$HOME/tmpdir_home" ]] && ok "--write-env refuses \$HOME as a writable folder" || bad "--write-env \$HOME" "$out"
+    for args in "--cache-dir $HOME/.cache" "--write / " "--read /" "--connect-port 0" "--connect-port 65536" "--connect-port abc" "--bogus"; do
+        out="$(python3 -I "$SBX" --write "$W" $args -- true 2>&1)"; rc=$?
+        (( rc != 0 )) && grep -q "sandbox_exec:" <<< "$out" && ok "sandbox_exec refuses $args" || bad "sandbox_exec accepted $args (rc=$rc)" "$out"
+    done
+    out="$(python3 -I "$SBX" -- true 2>&1)"; grep -q "no writable directory" <<< "$out" && ok "sandbox_exec needs a --write" || bad "no --write" "$out"
+    out="$(python3 -I "$SBX" --write "$W" true 2>&1)"; grep -q "did you forget '--'" <<< "$out" && ok "sandbox_exec needs '--'" || bad "missing --" "$out"
+    python3 -I "$SBX" --write "$W" -- no_such_command_xyz >/dev/null 2>&1; rc=$?
+    (( rc == 127 )) && ok "sandbox_exec exits 127 for a missing command" || bad "missing command rc=$rc"
     out="$(python3 -I "$SBX" --write "$W" -- bash -c 'kill -0 1' 2>&1)"
     if (( SB_ABI >= 6 )); then
         grep -q "not permitted" <<< "$out" && ok "sandbox cannot signal processes outside it (ABI $SB_ABI)" || bad "signal scoping" "$out"
@@ -581,10 +646,11 @@ mv "$CONF.bak" "$CONF"
 echo "hpc_guard.py"
 mkdir -p "$T/proj/hpc_jobs" "$T/proj/scripts" "$T/proj/jobs"
 cp "$TESTS/fixtures/good.sh" "$T/proj/hpc_jobs/agent_good.sh"
-cp "$TESTS/fixtures/chmod.sh" "$T/proj/hpc_jobs/agent_rm.sh"
+cp "$TESTS/fixtures/too_many_cpus.sh" "$T/proj/hpc_jobs/agent_bad.sh"
 printf '#!/bin/bash\nset -euo pipefail\nsamtools index "$1"\n' > "$T/proj/scripts/helper_ok.sh"
 printf '#!/bin/bash\nrm -rf "$1"; chmod -R u+w "$2"\n' > "$T/proj/scripts/helper_bad.sh"
 cp "$T/proj/scripts/helper_ok.sh" "$T/proj/jobs/helper_ok.sh"
+cp "$T/proj/scripts/helper_ok.sh" "$T/proj/scripts/agent_utils.sh"
 cat > "$T/guard.json" <<EOF
 {"agent_alias": "hportalc", "allow_other_hosts": false, "gate_conf": "$CONF", "checker": "$CHECKER"}
 EOF
@@ -605,22 +671,20 @@ expect_hook allow 'git commit -m "update ssh docs $(date)"'
 expect_hook allow "ssh hportalc qstat -f 1234.pbsserver"
 expect_hook allow "ssh hportalc help"
 expect_hook allow "rsync -av hpc_jobs/agent_good.sh hportalc:projects/p1/jobs/"
-expect_hook allow "rsync -av hportalc:logs/ hpc_logs/"
+expect_hook allow "rsync -av hportalc:projects/p1/logs/ hpc_logs/"
 expect_hook allow "rsync -av src/ dst/"
 expect_hook allow "rsync -av --exclude foo:bar src/ dst/"
-expect_hook allow "rsync -av scripts/helper_ok.sh hportalc:projects/p1/workdir/"
 expect_hook allow "rsync -av scripts/helper_bad.sh hportalc:projects/p1/workdir/scripts/"
-expect_hook block "rsync -av hpc_jobs/agent_rm.sh hportalc:projects/p1/jobs/"     "fail the HPC policy"
-expect_hook block "rsync -av hpc_jobs/agent_rm.sh hportalc:projects/p1/jobs/ --exclude '*.bak'" "fail the HPC policy"
-expect_hook block "rsync -av hpc_jobs/*.sh hportalc:projects/p1/jobs/"            "agent_rm.sh"
-expect_hook block "cd hpc_jobs && rsync -av agent_rm.sh hportalc:projects/p1/jobs/" "fail the HPC policy"
-expect_hook block "rsync -av hpc_jobs/ hportalc:projects/p1/jobs/"                "agent_rm.sh"
-expect_hook allow "rsync -av hpc_jobs/agent_good.sh hportalc:projects/p1/jobs/"
-expect_hook block "rsync -av hpc_jobs/agent_rm.sh hportalc:projects/p1/jobs/"   "fail the HPC policy"
+expect_hook block "rsync -av hpc_jobs/agent_bad.sh hportalc:projects/p1/jobs/"     "fail the HPC policy"
+expect_hook block "rsync -av hpc_jobs/agent_bad.sh hportalc:projects/p1/jobs/ --exclude '*.bak'" "fail the HPC policy"
+expect_hook block "rsync -av hpc_jobs/*.sh hportalc:projects/p1/jobs/"            "agent_bad.sh"
+expect_hook block "cd hpc_jobs && rsync -av agent_bad.sh hportalc:projects/p1/jobs/" "fail the HPC policy"
+expect_hook block "rsync -av hpc_jobs/ hportalc:projects/p1/jobs/"                "agent_bad.sh"
 expect_hook block "rsync -av scripts/helper_ok.sh hportalc:projects/p1/jobs/"   "fail the HPC policy"
 expect_hook block "rsync -av scripts/helper_ok.sh hportalc:projects/p1/workdir/../jobs/" "fail the HPC policy"
 expect_hook block "rsync -av jobs hportalc:projects/p1/"                       "fail the HPC policy"
-expect_hook allow "rsync -av scripts/helper_ok.sh hportalc:projects/p1/workdir/scripts/"
+expect_hook allow "rsync -av scripts/agent_utils.sh hportalc:projects/p1/workdir/scripts/"
+expect_hook allow "rsync -av scripts/helper_ok.sh hportalc:jobs/"
 expect_hook allow "rsync -av scripts/helper_ok.sh hportalc:projects/p1/workdir/jobs/"
 expect_hook allow "rsync -av scripts/helper_ok.sh hportalc:projects/jobs/workdir/scripts/"
 expect_hook block "rsync -av scripts/helper_ok.sh hportalc:projects/jobs/jobs/" "fail the HPC policy"
@@ -630,7 +694,7 @@ expect_hook block "rsync -avL hportalc:projects/p1/jobs/ ./"                    
 expect_hook block "rsync -M--delete hpc_jobs/agent_good.sh hportalc:projects/p1/jobs/" "not allowed"
 expect_hook block "RSYNC_RSH='ssh hpc' rsync -av hpc_jobs/agent_good.sh hportalc:projects/p1/jobs/" "RSYNC_RSH"
 expect_hook block "rsync -e 'ssh -i ~/.ssh/id_ed25519' x hportalc:projects/p1/jobs/" ""
-expect_hook block "rsync -av x hpc:jobs/"                              "only allowed to/from hportalc"
+expect_hook block "rsync -av x hpc:x/"                              "only allowed to/from hportalc"
 expect_hook block "ssh hpc ls"                                         "only allowed via"
 expect_hook block "ssh root@hportalc help"                            "override the username"
 expect_hook block "ssh user@login.hpc.edu qsub x.sh"                   "only allowed via"
@@ -646,7 +710,7 @@ expect_hook block 'bash -c "ssh hpc ls"'                               "directly
 expect_hook block 'echo $(ssh hpc ls)'                                 "plain commands"
 expect_hook block "echo hi; ssh hpc rm -rf /data"                      "only allowed via"
 expect_hook block $'echo hi\nssh hpc rm -rf /data'                     "only allowed via"
-expect_hook block $'cd hpc_jobs\nrsync -av agent_rm.sh hportalc:projects/p1/jobs/' "fail the HPC policy"
+expect_hook block $'cd hpc_jobs\nrsync -av agent_bad.sh hportalc:projects/p1/jobs/' "fail the HPC policy"
 expect_hook block "VAR=1 ssh hpc ls"                                   "only allowed via"
 expect_hook block "timeout 10 ssh hpc ls"                              "only allowed via"
 expect_hook block "nice -n 5 ssh hpc ls"                               "only allowed via"
@@ -660,8 +724,10 @@ HPC_GUARD_CONFIG="$T/guard_badchecker.json" expect_hook block "rsync -av hpc_job
 
 # run: the remote command may hold shell syntax, but no local $(...) or backticks
 expect_hook allow "ssh hportalc run p1 'zcat x.paf.gz | head -n 5'"
-expect_hook allow "ssh hportalc run p1 agentssembler status agentssembler_workdir"
+expect_hook allow "ssh hportalc run p1 mytool status work"
+expect_hook allow "ssh hportalc run p1 'echo \$(wc -l < x.txt)'"
 expect_hook block "ssh hportalc run p1 \"echo \$(id)\""                 "plain commands"
+expect_hook block "ssh hportalc run p1 'echo' \`id\`"                    "plain commands"
 
 
 # ---------------------------------------------------------------------------

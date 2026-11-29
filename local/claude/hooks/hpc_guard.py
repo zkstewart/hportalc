@@ -11,8 +11,8 @@ Runs before every Bash command Claude Code wants to execute. It:
      or RSYNC_RSH/RSYNC_CONNECT_PROG env vars).
   3. Blocks scp/sftp/sshfs/mosh/autossh (use rsync; the gate only accepts rsync).
   4. Before an rsync upload to the alias, runs check_job_script.sh on every job
-     script being uploaded (any *.sh landing in projects/<project>/jobs/, and any
-     agent_*.sh), using the same agent_gate.conf as the HPC, so policy problems
+     script being uploaded (any *.sh landing in projects/<project>/jobs/, the only
+     place the gate submits from), using the same agent_gate.conf as the HPC, so policy problems
      surface before anything leaves the PC. Other files, helper scripts
      included, are not checked: jobs run sandboxed, so what they call can't
      write outside the project's workdir.
@@ -87,7 +87,6 @@ def load_config():
         "allow_other_hosts": False,
         "gate_conf": str(Path.home() / ".config/agent_gate/agent_gate.conf"),
         "checker": str(REPO / "hpc/bin/check_job_script.sh"),
-        "job_name_prefix": "agent_",
     }
     if path.exists():
         try:
@@ -295,6 +294,32 @@ def expand_local_sources(sources, cwd):
     return expanded
 
 
+def live_substitution(command):
+    """(found, text_without_single_quoted_parts): whether $(...) or `...` appears
+    where the local shell would expand it. Single-quoted text is passed on
+    literally (e.g. to `ssh hportalc run`, where it runs inside the sandbox)."""
+    out, i, n, sq, dq, found = [], 0, len(command), False, False, False
+    while i < n:
+        c = command[i]
+        if sq:
+            if c == "'":
+                sq = False
+            i += 1
+            continue
+        if c == "\\":
+            out.append(command[i:i + 2]); i += 2
+            continue
+        if c == "'" and not dq:
+            sq = True; i += 1
+            continue
+        if c == '"':
+            dq = not dq
+        elif c == "`" or (c == "$" and command[i + 1:i + 2] == "("):
+            found = True
+        out.append(c); i += 1
+    return found, "".join(out)
+
+
 def is_jobs_remote_path(remote_path):
     """Return True if remote_path lands under projects/<project>/jobs/."""
     norm = posixpath.normpath(remote_path).lstrip("/")
@@ -324,13 +349,12 @@ def check_rsync(args, cfg, cwd):
         block("rsync --del/--delete/--remove-source-files are not allowed (the gate refuses them too)")
 
     dest_path = dest.split(":", 1)[1].lstrip("/")
-    job_prefix = cfg.get("job_name_prefix", "agent_")
 
     job_scripts = []
     for p, contents_only in expand_local_sources(positional[:-1], cwd):
         if p.is_file() and p.suffix == ".sh":
             remote_path = (dest_path + p.name) if (not dest_path or dest_path.endswith("/")) else dest_path
-            if is_jobs_remote_path(remote_path) or p.name.startswith(job_prefix):
+            if is_jobs_remote_path(remote_path):
                 job_scripts.append(p)
         elif p.is_dir():
             for c in sorted(p.rglob("*.sh")):
@@ -338,7 +362,7 @@ def check_rsync(args, cfg, cwd):
                 if not contents_only:
                     rel = f"{p.name}/{rel}"
                 remote_path = posixpath.join(dest_path, rel) if dest_path else rel
-                if is_jobs_remote_path(remote_path) or c.name.startswith(job_prefix):
+                if is_jobs_remote_path(remote_path):
                     job_scripts.append(c)
 
     run_checker(job_scripts, cfg)
@@ -386,8 +410,10 @@ def main():
     if not REMOTE_RE.search(command) and not any(v in command for v in FORBIDDEN_ENV_VARS):
         return 0
 
-    # Remote tools hidden inside command substitutions cannot be checked reliably.
-    if re.search(r"(\$\(|`).*" + REMOTE_RE.pattern, command, re.DOTALL):
+    # Remote tools hidden inside command substitutions cannot be checked reliably,
+    # and a substitution the local shell expands could send local data out.
+    live, unquoted = live_substitution(command)
+    if re.search(r"(\$\(|`).*" + REMOTE_RE.pattern, unquoted, re.DOTALL):
         block("run ssh/rsync as plain commands, not inside $(...) or backticks")
 
     try:
@@ -404,7 +430,7 @@ def main():
             target_dir = Path(os.path.expanduser(args[0]))
             cwd = target_dir if target_dir.is_absolute() else (cwd / target_dir)
             continue
-        if prog in (REMOTE_TOOLS | SHELLS) and any("$(" in w or "`" in w for w in words):
+        if prog in (REMOTE_TOOLS | SHELLS) and live:
             block("run ssh/rsync as plain commands, not with $(...) or backticks")
         if prog in SHELLS and any(REMOTE_RE.search(w) for w in args):
             block("run ssh/rsync directly, not through bash -c / eval / xargs / env")

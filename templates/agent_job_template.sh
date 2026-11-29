@@ -11,10 +11,9 @@
 # Policy enforced by the gate (see `ssh hportalc help` for current values):
 #   - name must start with agent_
 #   - walltime, mem and ncpus must be explicit and within limits
-#   - output (-o/-e) defaults to $STAGE_DIR/projects/<project>/logs/ when omitted; if set, it must be inside $STAGE_DIR
+#   - no #PBS -o/-e: output always goes to $STAGE_DIR/projects/<project>/logs/
 #   - `set -u` (or `set -euo pipefail`) is required; around conda activate / module load,
 #     you can temporarily bracket with `set +u` ... `set -u`
-#   - no chmod/chown/setfacl/chattr
 #   - the job runs sandboxed: it can write only under projects/<project>/workdir/ and
 #     $TMPDIR/$PBS_JOBFS (rm -rf is fine there), read only the configured read roots,
 #     and reach only http/https; anything else fails with "Permission denied"

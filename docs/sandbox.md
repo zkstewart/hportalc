@@ -20,10 +20,11 @@ can't step outside it either.
 
 ## What this means for job scripts and uploads
 
-- **Deleting inside the workdir is normal.** `rm -rf`, `rm -f` and `find -delete`
-  are allowed. The job-script denylist (`DENY_PATTERNS`) only rejects
-  `chmod`/`chown`/`setfacl`/`chattr`, because Landlock doesn't cover permission
-  changes. `ssh` and `qsub` need no ban: with no TCP to their ports, they fail.
+- **Job scripts have no command denylist.** `rm -rf`, `find -delete` and `chmod`
+  are allowed. `ssh` and `qsub` need no ban: with no TCP to their ports, they fail.
+- **`#PBS -o`/`-e` are rejected.** PBS writes those files itself, outside the
+  sandbox, so they could land anywhere. Output always goes to
+  `projects/<project>/logs/`.
 - **Only job scripts are checked before upload.** The local hook checks `.sh`
   files bound for `projects/<project>/jobs/` (and any `agent_*.sh`). Other files,
   such as a pipeline repository's own scripts, upload as they are.
@@ -32,7 +33,10 @@ can't step outside it either.
   `projects/PROJECT/workdir/`, may write only there, has no TCP, runs at nice 19,
   and is capped by `RUN_TIMEOUT_SECONDS`, `RUN_CPU_SECONDS` (per process),
   `RUN_MEM_GB` (per process) and `RUN_MAX_OUTPUT_BYTES`. Only one runs at a time
-  per project. It is for the things that take seconds, such as a pipeline's
+  per project. Its memory cap limits reserved address space, which
+  multithreaded libraries grow with the core count, so `run` sets
+  `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to 1 unless they are
+  already set. Raise `RUN_MEM_GB` if a tool still fails to start. It is for the things that take seconds, such as a pipeline's
   `status`/`decide` commands, `head` of a gzipped file or a quick count. Real
   work still goes in jobs.
 
@@ -67,8 +71,9 @@ fail. Add a folder to `SANDBOX_JOB_WRITE_EXTRA` only if you must.
 ## What it does not cover
 
 - **Permission, ownership, timestamp and extended-attribute changes** outside the
-  workdir (`chmod`, `touch -d`, `setfacl`). Landlock doesn't restrict those. The
-  denylist catches the obvious commands, and none of them deletes data.
+  workdir (`chmod`, `touch -d`, `setfacl`). Landlock doesn't restrict those.
+  None of them deletes data, and a sandboxed job still can't write where it
+  has changed permissions.
 - **Whatever the read roots contain.** Keep `SANDBOX_READ_ROOTS` to system and
   tool folders. A tool that fails with `Permission denied` on a read usually
   needs its folder added there.

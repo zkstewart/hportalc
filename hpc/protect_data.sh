@@ -4,11 +4,15 @@
 # Deleting, renaming or creating a file needs write permission on its DIRECTORY;
 # overwriting or truncating a file needs write permission on the FILE. Removing
 # both means `rm -rf`, `mv`, and `> file` all fail with "Permission denied",
-# whether they come from the agent, a job script, or you on a bad day.
+# whether they come from an upload, the agent, or you on a bad day.
+#
+# Jobs and `run` commands are already confined to their workdir by the gate's
+# sandbox, so for them this is a second layer. For rsync uploads, which aren't
+# sandboxed and can overwrite any writable file in STAGE_DIR, it is the main
+# protection for projects/<project>/data/.
 #
 # You (the owner) can always restore write access with --undo, so this protects
-# against accidents, not against someone deliberately running chmod. That is
-# why the gate's denylist rejects job scripts that call chmod.
+# against accidents, not against someone deliberately running chmod.
 #
 # Note: --apply removes write permission for everyone (a-w), while --undo only
 # restores owner write permission (u+w). If a shared directory previously had

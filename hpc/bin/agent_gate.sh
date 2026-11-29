@@ -220,12 +220,16 @@ in_list() { local n="$1"; shift; local x; for x in "$@"; do [[ "$x" == "$n" ]] &
 
 SANDBOX_EXEC="$SELF_DIR/sandbox_exec"
 
-# sandbox_cmd MODE PROJECT: fills SB with the command prefix that runs something
-# under sandbox_exec for this project. MODE is "job" (TMPDIR/PBS_JOBFS and the
-# configured TCP ports allowed) or "run" (login node: workdir only, no TCP).
+# sandbox_cmd MODE PROJECT [STORED_SCRIPT]: fills SB with the command prefix that
+# runs something under sandbox_exec for this project. MODE is "job" (TMPDIR/
+# PBS_JOBFS, the configured TCP ports, and its own stored script readable) or
+# "run" (login node: workdir only, no TCP, CPU/memory caps).
 sandbox_cmd() {
-    local mode="$1" project="$2" wd d
+    local mode="$1" project="$2" stored="${3:-}" wd d
     wd="$PROJECTS_DIR/$project/workdir"
+    [[ -f "$SANDBOX_EXEC" ]] || die_config "$SANDBOX_EXEC is missing (re-run hpc/install.sh)"
+    [[ -d "$wd" && ! -L "$wd" && "$(readlink -e -- "$wd")" == "$wd" ]] \
+        || die_config "workdir for $project must be a real directory, not a symlink: $wd"
     SB=("$SANDBOX_PYTHON" -I "$SANDBOX_EXEC" --min-abi "$SANDBOX_MIN_ABI" --write "$wd")
     if [[ "$mode" == job ]]; then
         SB+=(--write-env TMPDIR --write-env PBS_JOBFS)
@@ -236,9 +240,10 @@ sandbox_cmd() {
     fi
     SB+=(--cache-dir "$wd/.cache")
     # Readable: the configured system/tool folders, what ls/cat may already show
-    # (STAGE_DIR and READ_ROOTS), and the stored job scripts. Nothing else.
-    for d in "${SANDBOX_READ_ROOTS[@]}" "$STAGE_DIR" ${READ_ROOTS[@]+"${READ_ROOTS[@]}"} "$STATE_DIR/scripts"; do
-        [[ -e "$d" ]] && SB+=(--read "$d")
+    # (STAGE_DIR and READ_ROOTS), and a job's own stored script. Nothing else.
+    # sandbox_exec skips paths missing on the node it runs on.
+    for d in "${SANDBOX_READ_ROOTS[@]}" "$STAGE_DIR" ${READ_ROOTS[@]+"${READ_ROOTS[@]}"} ${stored:+"$stored"}; do
+        SB+=(--read "$d")
     done
 }
 
@@ -252,7 +257,7 @@ make_sandboxed_job() {   # make_sandboxed_job SNAPSHOT SHA PROJECT ORIGINAL_PATH
     if [[ ! -f "$stored" ]]; then
         cp -- "$snap" "$stored.tmp.$$" && chmod 500 "$stored.tmp.$$" && mv -f -- "$stored.tmp.$$" "$stored" || return 1
     fi
-    sandbox_cmd job "$project"
+    sandbox_cmd job "$project" "$stored"
     # The kernel honours the script's own #! line (e.g. #!/bin/bash -l); without one, bash runs it.
     if [[ "$(head -c 2 -- "$snap")" == '#!' ]]; then runner=("$stored"); else runner=(/bin/bash "$stored"); fi
     wrapper="$(mktemp "$STATE_DIR/submitted/pending.XXXXXX.wrapper.sh")" || return 1
@@ -303,7 +308,6 @@ if [[ "$VERB" == run ]]; then
     rest="${rest#"$project"}"; rest="${rest#"${rest%%[![:space:]]*}"}"
     [[ -n "$rest" ]] || deny "usage: run PROJECT COMMAND..."
     wd="$PROJECTS_DIR/$project/workdir"
-    [[ -d "$wd" && ! -L "$wd" ]] || die_config "workdir for $project is missing or a symlink: $wd"
     exec 8>"$STATE_DIR/run.$project.lock"
     if command -v flock >/dev/null 2>&1; then
         flock -n 8 || deny "another run command for project $project is still going; wait for it"
@@ -313,11 +317,19 @@ if [[ "$VERB" == run ]]; then
     (( RUN_LOGIN_SHELL )) && shell=(/bin/bash -l -c)
     audit ALLOW "run in $project"
     cd "$wd" || die_config "cannot cd to $wd"
+    # A per-process memory cap (RLIMIT_AS) counts reserved address space, which
+    # multithreaded libraries grow per core: keep them to one thread unless set.
+    export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}" OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}" \
+           MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
     set +o pipefail
     timeout -k 5 "$RUN_TIMEOUT_SECONDS" nice -n 19 "${SB[@]}" -- "${shell[@]}" "$rest" 8>&- 2>&1 </dev/null \
         | head -c "$RUN_MAX_OUTPUT_BYTES"
     rc="${PIPESTATUS[0]}"
-    (( rc == 124 || rc == 137 )) && echo "agent_gate: run stopped after ${RUN_TIMEOUT_SECONDS}s (RUN_TIMEOUT_SECONDS)" >&2
+    case "$rc" in
+        124)     echo "agent_gate: run stopped after ${RUN_TIMEOUT_SECONDS}s (RUN_TIMEOUT_SECONDS)" >&2 ;;
+        137)     echo "agent_gate: run was killed: the ${RUN_TIMEOUT_SECONDS}s timeout, or a resource limit" >&2 ;;
+        152|158) echo "agent_gate: run hit the CPU limit (RUN_CPU_SECONDS=${RUN_CPU_SECONDS} per process)" >&2 ;;
+    esac
     exit "$rc"
 fi
 
@@ -414,7 +426,6 @@ qsub)
 
     sha="$(sha256sum -- "$snap" | cut -d' ' -f1)"
 
-    [[ -f "$SANDBOX_EXEC" ]] || die_config "$SANDBOX_EXEC is missing (re-run hpc/install.sh)"
     wrapper=""
     cleanup_snap() { [[ -n "${snap:-}" && -f "$snap" ]] && rm -f -- "$snap"; [[ -n "${wrapper:-}" && -f "$wrapper" ]] && rm -f -- "$wrapper"; }
     wrapper="$(make_sandboxed_job "$snap" "$sha" "$project" "$script")" || die_config "cannot write the sandbox wrapper"

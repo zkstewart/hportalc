@@ -33,9 +33,10 @@ STAGE_DIR="$HPC_HOME/agent_jobs"
 # Must NOT be inside STAGE_DIR (the agent could otherwise rewrite the ledger).
 STATE_DIR="$HPC_HOME/.agent_gate"
 
-# Directories the agent may inspect with ls/head/tail/cat (read-only commands).
-# STAGE_DIR is always included. Add pipeline output directories here if you want
-# the agent to look at results, e.g. "/scratch/USER/project/workdir".
+# Extra directories the agent may read, besides STAGE_DIR (always included):
+# with ls/head/tail/cat, and from inside jobs and `run` (they are added to the
+# sandbox's read list). Project inputs and workdirs already live in STAGE_DIR,
+# so this is usually just STAGE_DIR.
 READ_ROOTS=(
     "$STAGE_DIR"
 )
@@ -74,9 +75,10 @@ MAX_NCPUS=24
 MAX_MEM_GB=220
 MAX_ARRAY_SUBJOBS=0         # 0 = array jobs (#PBS -J) not allowed
 
-# Allowlisted #PBS option letters (anything else, e.g. -S, -I, -h, -z, -V, is rejected).
+# Allowlisted #PBS option letters (anything else, e.g. -S, -I, -h, -z, -V, -v, is rejected).
+# -o/-e are always rejected: PBS writes those files itself, outside the sandbox.
 # Add 'q' here and populate ALLOWED_QUEUES below if jobs need explicit queue selection.
-ALLOWED_PBS_OPTS=(N l P j o e W J)
+ALLOWED_PBS_OPTS=(N l P j W J)
 
 # Queues allowed in #PBS -q (only active when 'q' is in ALLOWED_PBS_OPTS or non-empty).
 ALLOWED_QUEUES=()
@@ -131,6 +133,8 @@ SANDBOX_JOB_WRITE_EXTRA=()
 # else -- other scratch folders, the rest of your home -- is unreadable, so data
 # the agent must not see stays out of reach. A tool that fails with
 # "Permission denied" while reading usually means a folder is missing here.
+# Files are fine too (e.g. ~/.bashrc). Entries missing on a node are skipped
+# there, so the list can name folders that only some nodes have.
 # (Required: the gate refuses to start with this empty. "/" is refused.)
 SANDBOX_READ_ROOTS=(
     /usr /lib /lib64 /bin /sbin /etc /opt /proc /sys /run /var /tmp
@@ -152,14 +156,3 @@ RUN_CPU_SECONDS=60            # per process
 RUN_MEM_GB=4                  # address space per process
 RUN_MAX_OUTPUT_BYTES=1048576  # stdout+stderr returned to the agent
 RUN_LOGIN_SHELL=1             # 1 = bash -l, so PATH/modules from your profile are available
-
-# ---------------------------------------------------------------------------
-# Job-script denylist (POSIX extended regex, matched against non-comment lines
-# after joining backslash line continuations)
-# ---------------------------------------------------------------------------
-# The sandbox stops every write outside the workdir, so deleting is allowed.
-# What Landlock does not cover is permission and ownership changes, so those
-# commands are rejected. A speed bump against accidents, not a boundary.
-DENY_PATTERNS=(
-    '(^|[^[:alnum:]_.-])(chmod|chown|chgrp|setfacl|chattr)([[:space:];|&]|$)'
-)

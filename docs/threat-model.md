@@ -11,8 +11,9 @@ when blocked, so the important limits are enforced outside the agent's control.
 | Concern | Main control | Backup |
 |---|---|---|
 | Deleting or overwriting data outside the workdir | **Sandbox**: every job and `run` command can write only inside its project's `workdir/`, enforced by the kernel ([sandbox.md](sandbox.md)) | Read-only permissions on inputs (`protect_data.sh`), which also covers uploads; gate has no `rm`/`mv` |
-| Exposing data the agent must not see | **Sandbox** read limits: jobs and `run` read only `SANDBOX_READ_ROOTS`, `STAGE_DIR` and `READ_ROOTS` | `ls`/`cat`/`head`/`tail` only inside `STAGE_DIR` and `READ_ROOTS` |
-| Running computation on the login node | Forced command: the key can only run the gate, which allows only light commands | `cat` capped at 1 MiB, `head`/`tail` line caps, `ls` without `-R`; `run` capped in wall time, CPU seconds, memory and output, at nice 19, one at a time per project |
+| Exposing data the agent must not see | **Sandbox** read limits: jobs and `run` read only `SANDBOX_READ_ROOTS`, `STAGE_DIR` and `READ_ROOTS` | `ls`/`cat`/`head`/`tail` only inside `STAGE_DIR` and `READ_ROOTS` (with `run` enabled, `run` can read the system folders too, so these are conveniences rather than a further limit) |
+| Running computation on the login node | Forced command: the key can only run the gate, which allows only light commands; `run` is capped in wall time, CPU seconds, memory and output, at nice 19, one at a time per project | `cat` capped at 1 MiB, `head`/`tail` line caps |
+| A job writing outside its project through PBS | PBS writes `-o`/`-e` files itself, outside the sandbox, so `#PBS -o`/`-e` are rejected; output always goes to `projects/<project>/logs/` | |
 | Oversized or runaway jobs | `check_job_script.sh` caps (cpus, mem, walltime, arrays) | Max active jobs per project (only projects you list can submit); every submission logged with a copy of the script |
 | Agent touching *your* jobs | `qdel` only accepts job IDs in the gate's ledger | Job name prefix `agent_` makes agent jobs obvious in `qstat` |
 | Agent using your personal key or alias | `IdentitiesOnly`/`IdentityAgent none` on the alias; separate ControlPath | Claude Code deny rules for `~/.ssh/**`, `ssh hpc`, `ssh-add`; hook blocks other hosts and ssh options |
@@ -50,9 +51,9 @@ Your normal key (a separate line in `authorized_keys`) is unaffected.
    - **the workdir itself:** a job can delete everything in its own project's
      `workdir/`. Copy out, or protect with `protect_data.sh`, results that matter;
    - **permission, ownership and timestamp changes** outside the workdir: Landlock
-     doesn't cover them. The denylist rejects `chmod`, `chown`, `setfacl` and
-     `chattr` in job scripts, but that is pattern matching and can be dodged.
-     None of them deletes data;
+     doesn't cover them, so a job or `run` command could `chmod` an input folder.
+     That deletes nothing, and a job still can't write there afterwards; only an
+     upload could then overwrite it;
    - **what the read roots expose:** everything under `SANDBOX_READ_ROOTS`, so
      keep it to system and tool folders;
    - **non-TCP traffic** (UDP, for example). DNS works, so a job can still make
@@ -65,7 +66,7 @@ Your normal key (a separate line in `authorized_keys`) is unaffected.
    versioned folders.
 
 3. **Read-only can be undone by you.** `chmod -R u+w` restores write access. The
-   gate never runs `chmod`, and job scripts calling it are rejected.
+   gate itself never runs `chmod`, but jobs and `run` can (see gap 1).
 
 4. **The local layer is advisory.** Claude Code permission rules and the hook can
    be misconfigured or bypassed, for example by running Claude Code in a "bypass
