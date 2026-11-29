@@ -53,6 +53,7 @@ See [docs/threat-model.md](docs/threat-model.md) for what this does **not** prot
 |---|---|---|
 | `hpc/bin/agent_gate.sh` | HPC: `~/.local/share/agent_gate/bin/` | The forced command. Parses the requested command and runs only allowlisted actions. |
 | `hpc/bin/check_job_script.sh` | HPC (and used locally by the hook) | Validates a PBS script: name prefix, resource caps, allowed directives, content denylist. |
+| `hpc/bin/workdir_rm` | HPC: `~/.local/share/hportalc/bin/` | Lets a job delete files, but only inside its own project's `workdir/` (paths checked when the job runs). |
 | `hpc/install.sh` | run on HPC | Copies the scripts, creates config and directories, prints the `authorized_keys` line. Never edits `authorized_keys` and never touches data. |
 | `hpc/protect_data.sh` | run on HPC | Makes data directories read-only (dry run by default; `--undo` reverses). |
 | `config/agent_gate.conf.example` | HPC: `~/.config/agent_gate/agent_gate.conf` (and a copy locally) | All limits and paths in one place. |

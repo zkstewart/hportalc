@@ -2,9 +2,10 @@
 # install.sh -- install the agent gate into your HPC account (run this ON the HPC, as yourself).
 #
 # What it does (nothing else):
-#   * copies hpc/bin/*.sh to ~/.local/share/agent_gate/bin/ (old copies kept as *.~N~ backups)
+#   * copies hpc/bin/*.sh to ~/.local/share/agent_gate/bin/ and workdir_rm to
+#     ~/.local/share/hportalc/bin/ (old copies kept as *.~N~ backups)
 #   * creates ~/.config/agent_gate/agent_gate.conf from the example, ONLY if it does not exist
-#   * creates the staging dir (~/agent_jobs, with projects/<name>/{jobs,logs} for each
+#   * creates the staging dir (~/agent_jobs, with projects/<name>/{jobs,logs,workdir} for each
 #     project in PROJECTS) and state dir (~/.agent_gate)
 #   * prints the authorized_keys line for you to add by hand
 #
@@ -20,7 +21,7 @@ DRY=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dry-run) DRY=1; shift ;;
-        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage ;;
     esac
 done
@@ -40,6 +41,11 @@ run chmod 700 "$CONF_DIR"
 for f in agent_gate.sh check_job_script.sh; do
     run install -m 700 --backup=numbered "$REPO/hpc/bin/$f" "$BIN_DST/$f"
 done
+# Jobs call workdir_rm, and job scripts may not mention "agent_gate" (denylist),
+# so it lives in its own folder.
+HELPER_DST="$HOME/.local/share/hportalc/bin"
+run mkdir -p "$HELPER_DST"
+run install -m 700 --backup=numbered "$REPO/hpc/bin/workdir_rm" "$HELPER_DST/workdir_rm"
 
 if [[ -e "$CONF" ]]; then
     echo "Config exists, leaving it alone: $CONF"
@@ -64,7 +70,7 @@ stage_existed=0
 run mkdir -p "$STAGE_DIR/projects" "$STATE_DIR/submitted"
 declare -p PROJECTS >/dev/null 2>&1 || PROJECTS=()
 for p in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
-    run mkdir -p "$STAGE_DIR/projects/$p/jobs" "$STAGE_DIR/projects/$p/logs"
+    run mkdir -p "$STAGE_DIR/projects/$p/jobs" "$STAGE_DIR/projects/$p/logs" "$STAGE_DIR/projects/$p/workdir"
 done
 (( ${#PROJECTS[@]} )) || echo "No PROJECTS listed in $CONF yet: add one per agent session before submitting jobs."
 run chmod 700 "$STATE_DIR"

@@ -19,9 +19,10 @@ HPC_HOME="__HPC_HOME__"
 
 # The only directory the agent can write to (via rsync), and the root of every
 # relative path it uses. Suggested layout (see docs/projects.md):
-#   $STAGE_DIR/data/<project>/          inputs (read-only) and the pipeline's work directory
-#   $STAGE_DIR/projects/<project>/jobs/ job scripts the agent uploads
-#   $STAGE_DIR/projects/<project>/logs/ scheduler stdout/stderr (default)
+#   $STAGE_DIR/projects/<project>/jobs/     job scripts the agent uploads
+#   $STAGE_DIR/projects/<project>/logs/     scheduler stdout/stderr (default)
+#   $STAGE_DIR/projects/<project>/workdir/  job outputs; jobs may delete here with workdir_rm
+#   $STAGE_DIR/projects/<project>/data/     your inputs (make them read-only)
 # Point STAGE_DIR at a working directory on /scratch if the agent should upload
 # inputs, run jobs and download outputs there (keeping STATE_DIR outside it).
 # Use a new, dedicated subdirectory such as /scratch/USER/agent_work. The gate
@@ -41,7 +42,7 @@ READ_ROOTS=(
 
 # Projects the agent may submit jobs for: one per agent session, e.g. one per
 # sample. Job scripts must be in $STAGE_DIR/projects/<project>/jobs/; the gate
-# creates that folder and .../logs/ for each project listed here. Only listed
+# creates that folder, .../logs/ and .../workdir/ for each project listed here. Only listed
 # projects are accepted, so an agent can't sidestep its job limit by inventing a
 # new project. Names: 1-40 chars of [A-Za-z0-9_.-].
 PROJECTS=(

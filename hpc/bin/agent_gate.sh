@@ -68,7 +68,8 @@ done
 PROJECTS_DIR="$STAGE_DIR/projects"
 mkdir -p "$STATE_DIR/submitted" "$PROJECTS_DIR" || die_config "cannot create directories"
 for p in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
-    mkdir -p "$PROJECTS_DIR/$p/jobs" "$PROJECTS_DIR/$p/logs" || die_config "cannot create directories for project $p"
+    mkdir -p "$PROJECTS_DIR/$p/jobs" "$PROJECTS_DIR/$p/logs" "$PROJECTS_DIR/$p/workdir" \
+        || die_config "cannot create directories for project $p"
 done
 
 AUDIT_LOG="$STATE_DIR/gate.log"

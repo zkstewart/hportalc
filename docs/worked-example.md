@@ -24,13 +24,13 @@ This example uses one project, `sampleA`:
 
 ```
 /scratch/<HPC_USER>/agent_work/          ← STAGE_DIR in agent_gate.conf
-├── data/sampleA/
-│   ├── reads/sample.hifi.fq.gz          ← raw HiFi reads; read-only
-│   ├── assembly/asm.fasta               ← an existing assembly; read-only
-│   └── work/                            ← jobs write their outputs here
 └── projects/sampleA/
     ├── jobs/                            ← job scripts the agent uploads
-    └── logs/                            ← PBS stdout/stderr
+    ├── logs/                            ← PBS stdout/stderr
+    ├── workdir/                         ← jobs write their outputs here
+    └── data/
+        ├── reads/sample.hifi.fq.gz      ← raw HiFi reads; read-only
+        └── assembly/asm.fasta           ← an existing assembly; read-only
 ```
 
 In `~/.config/agent_gate/agent_gate.conf`:
@@ -40,21 +40,16 @@ STAGE_DIR="/scratch/<HPC_USER>/agent_work"
 PROJECTS=(sampleA)
 ```
 
-The gate creates `projects/sampleA/jobs/` and `logs/` itself. Create the work
-directory, then make the inputs read-only (dry run first, then `--apply`):
+The gate creates `projects/sampleA/jobs/`, `logs/` and `workdir/` itself. Put
+the inputs in `data/`, then make them read-only (dry run first, then `--apply`):
 
 ```bash
-mkdir -p /scratch/<HPC_USER>/agent_work/data/sampleA/work
-```
-
-```bash
-~/hportalc/hpc/protect_data.sh /scratch/<HPC_USER>/agent_work/data/sampleA/{reads,assembly}
+~/hportalc/hpc/protect_data.sh /scratch/<HPC_USER>/agent_work/projects/sampleA/data
 ```
 
 Protecting the inputs matters because they sit inside `STAGE_DIR`. Otherwise
-an upload with the same name, or a buggy job, could overwrite them. Protect the
-two input folders, not `data/sampleA/` as a whole, or `work/` would become
-read-only too.
+an upload with the same name, or a buggy job, could overwrite them. Protect
+`data/`, not the whole project folder, or `workdir/` would become read-only too.
 
 In the agent's `CLAUDE.md`, the "This session" section says
 `Project: sampleA` and gives the stage directory.
@@ -76,8 +71,9 @@ The task: measure read coverage for each contig. The agent writes
 # 8 cpus/32G: minimap2 on ~30x HiFi against a ~1 Gb assembly
 set -euo pipefail
 
-DATA=/scratch/<HPC_USER>/agent_work/data/sampleA
-OUT=$DATA/work/coverage_v1
+PROJ=/scratch/<HPC_USER>/agent_work/projects/sampleA
+DATA=$PROJ/data
+OUT=$PROJ/workdir/coverage_v1
 
 set +u; module load minimap2 samtools; set -u
 mkdir -p "$OUT"
@@ -129,7 +125,7 @@ ssh hportalc tail -n 50 projects/sampleA/logs/agent_sampleA_cov.o1234
 The agent downloads only the small table it needs:
 
 ```bash
-rsync -av hportalc:data/sampleA/work/coverage_v1/contig_coverage.tsv results/coverage_v1/
+rsync -av hportalc:projects/sampleA/workdir/coverage_v1/contig_coverage.tsv results/coverage_v1/
 ```
 
 It should not pull the BAM unless asked. A multi-GB download passes through the
@@ -142,10 +138,10 @@ On the PC, the agent analyses `contig_coverage.tsv`, for example flagging
 low-coverage contigs as likely contaminants. It writes
 `results/curation_v1/keep_contigs.txt` and a short
 `results/curation_v1/README.md` explaining the cutoff. Then it uploads them to a
-**new, versioned directory** in the project's work directory:
+**new, versioned directory** in the project's workdir:
 
 ```bash
-rsync -av results/curation_v1/ hportalc:data/sampleA/work/curation_v1/
+rsync -av results/curation_v1/ hportalc:projects/sampleA/workdir/curation_v1/
 ```
 
 The versioned name is a deliberate habit. The gate blocks `--delete`, but an
@@ -168,15 +164,16 @@ nothing earlier gets clobbered, and the directory names record the history.
 # 2 cpus/8G: samtools faidx subset; light I/O-bound step
 set -euo pipefail
 
-DATA=/scratch/<HPC_USER>/agent_work/data/sampleA
-OUT=$DATA/work/assembly_filtered_v1
+PROJ=/scratch/<HPC_USER>/agent_work/projects/sampleA
+DATA=$PROJ/data
+OUT=$PROJ/workdir/assembly_filtered_v1
 
 set +u; module load samtools; set -u
 mkdir -p "$OUT"
 cd "$OUT"
 # --fai-idx: write the index here, because assembly/ is read-only
 samtools faidx --fai-idx "$OUT/asm.fasta.fai" "$DATA/assembly/asm.fasta" \
-  -r "$DATA/work/curation_v1/keep_contigs.txt" -o asm.filtered.fasta
+  -r "$PROJ/workdir/curation_v1/keep_contigs.txt" -o asm.filtered.fasta
 ```
 
 ```bash
@@ -207,16 +204,16 @@ ssh hportalc qsub -W depend=afterok:1234.pbsserver projects/sampleA/jobs/agent_s
 
   ```
   agent_work/
-  ├── data/sampleA/
-  │   ├── reads/                  (read-only, untouched)
-  │   ├── assembly/               (read-only, untouched)
-  │   └── work/
-  │       ├── coverage_v1/            job 1 output
-  │       ├── curation_v1/            uploaded from the PC
-  │       └── assembly_filtered_v1/   job 2 output
   └── projects/sampleA/
       ├── jobs/                   both job scripts
-      └── logs/                   both jobs' output
+      ├── logs/                   both jobs' output
+      ├── workdir/
+      │   ├── coverage_v1/            job 1 output
+      │   ├── curation_v1/            uploaded from the PC
+      │   └── assembly_filtered_v1/   job 2 output
+      └── data/
+          ├── reads/              (read-only, untouched)
+          └── assembly/           (read-only, untouched)
   ```
 
 ## Where this can still go wrong
@@ -226,5 +223,6 @@ ssh hportalc qsub -W depend=afterok:1234.pbsserver projects/sampleA/jobs/agent_s
   Read-only permissions are what actually protect `reads/` and `assembly/`. A
   job that writes into a read-only directory fails with "Permission denied";
   that's why job 2 uses `--fai-idx`.
-- **Writable outputs aren't protected.** If `coverage_v1/` becomes something you
-  rely on, run `protect_data.sh` on it too.
+- **Writable outputs aren't protected.** Jobs can overwrite them, and delete
+  them with `workdir_rm`. If `coverage_v1/` becomes something you rely on, copy
+  it out or run `protect_data.sh` on it.

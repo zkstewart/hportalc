@@ -9,7 +9,7 @@ Run `ssh hportalc help` to see the current list and limits.
 - **Project:** `CHANGE_ME` (one of the names in `PROJECTS` on the HPC; `ssh hportalc help` lists them)
 - **Stage directory on the HPC:** `/path/to/agent_work` (the gate's `STAGE_DIR`;
   every relative path below is relative to it)
-- **Inputs:** `data/<project>/` (read-only). **Outputs:** `data/<project>/<workdir>/`
+- **Inputs:** `projects/<project>/data/` (read-only). **Outputs:** `projects/<project>/workdir/`
 
 Below, `<project>` means the project above. Other sessions may be working on
 other projects at the same time, so stay inside your own project's folders.
@@ -21,8 +21,7 @@ other projects at the same time, so stay inside your own project's folders.
   PBS job. The gate only allows light read commands; don't try to work around it.
 - **Never try to delete, move or change permissions of data.** Input data is
   read-only on purpose. If a step genuinely needs cleanup, stop and ask the human.
-- **Stay in your project.** Only upload to `projects/<project>/` and
-  `data/<project>/`, only cancel jobs you submitted, and never create or use
+- **Stay in your project.** Only upload to `projects/<project>/`, only cancel jobs you submitted, and never create or use
   another project's folders. If you hit your project's job limit, wait for jobs
   to finish.
 - Use the plain forms shown here: no ssh options, no `scp`, no pipes or
@@ -41,9 +40,13 @@ other projects at the same time, so stay inside your own project's folders.
    - include `set -euo pipefail` (or `set -u`; bracket `conda activate`/`module load` with `set +u` ... `set -u` if needed)
    - leave `-o`/`-e` out (output lands in `projects/<project>/logs/`)
    - always `cd` to your explicit step directory (`PBS_O_WORKDIR` is `projects/<project>/logs/`)
-   - use absolute paths (stage directory + `data/<project>/...`); write outputs
-     only under the project's work directory, and large scratch intermediates
+   - use absolute paths (stage directory + `projects/<project>/...`); write outputs
+     only under `projects/<project>/workdir/`, and large scratch intermediates
      under `$TMPDIR`/`$PBS_JOBFS`
+   - to delete inside the workdir (a failed step, old intermediates), call
+     `$HOME/.local/share/hportalc/bin/workdir_rm PATH...`. `rm -r`, `find -delete`
+     and the like are rejected; `workdir_rm` refuses anything outside your
+     project's workdir, so check its error rather than working around it
 2. Upload: `rsync -av hpc_jobs/agent_<project>_<step>.sh hportalc:projects/<project>/jobs/`
    (the local hook validates the script first; fix any `REJECT:` lines)
 3. Optional dry run: `ssh hportalc check projects/<project>/jobs/agent_<project>_<step>.sh`
@@ -57,7 +60,7 @@ other projects at the same time, so stay inside your own project's folders.
    `rsync -av hportalc:projects/<project>/logs/ hpc_logs/`
 7. Cancel your own job if needed: `ssh hportalc qdel <JOBID>`
 8. To send derived files back for a later job, upload them to a **new, versioned
-   directory** in your project (`rsync -av results/curation_v1/ hportalc:data/<project>/curation_v1/`).
+   directory** in your workdir (`rsync -av results/curation_v1/ hportalc:projects/<project>/workdir/curation_v1/`).
    Uploads can overwrite same-named files, so never upload over existing outputs.
 
 See `/path/to/hportalc/docs/worked-example.md` for a full round trip and

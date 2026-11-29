@@ -447,6 +447,86 @@ for bad_stage in '$HPC_HOME' '$(dirname "$HPC_HOME")' '/' '/scratch' '/scratch/$
 done
 
 # ---------------------------------------------------------------------------
+echo "workdir_rm"
+WRM="$REPO/hpc/bin/workdir_rm"
+P1="$HOME/agent_jobs/projects/p1"
+W="$P1/workdir"
+[[ -d "$W" && -d "$HOME/agent_jobs/projects/p2/workdir" ]] && ok "gate creates projects/<p>/workdir" \
+    || bad "workdir missing" "$(ls -R "$HOME/agent_jobs/projects")"
+reset_tree() {
+    rm -rf "$W" "$P1/data"; mkdir -p "$W/run1/sub" "$P1/data/reads"
+    echo x > "$W/run1/sub/f.txt"; echo keep > "$P1/data/reads/r.fq"; echo k > "$W/keep.txt"
+    ln -s "$P1/data" "$W/link_to_data"
+}
+wrm() {   # wrm JOBID ARGS... (run as if inside that job)
+    local id="$1"; shift
+    (cd "$W" && PBS_JOBID="$id" HPORTALC_LEDGER_WAIT=0 "$WRM" "$@") 2>&1
+}
+expect_wrm() {   # expect_wrm ok|refuse LABEL JOBID ARGS... ; pattern via $WPAT
+    local want="$1" label="$2" out rc; shift 2
+    out="$(wrm "$@")"; rc=$?
+    if [[ "$want" == ok && $rc -eq 0 ]] || [[ "$want" == refuse && $rc -ne 0 ]]; then
+        if [[ -z "${WPAT:-}" ]] || grep -q -- "$WPAT" <<< "$out"; then ok "workdir_rm $want: $label"; WPAT=""; return; fi
+    fi
+    bad "workdir_rm expected $want: $label (rc=$rc)" "$out"; WPAT=""
+}
+data_intact() { [[ -f "$P1/data/reads/r.fq" && -d "$P1/jobs" && -f "$P1/jobs/good.sh" ]]; }
+
+reset_tree
+expect_wrm ok     "file inside workdir"            1005.mockpbs "$W/run1/sub/f.txt"
+[[ ! -e "$W/run1/sub/f.txt" ]] && ok "file removed" || bad "file still there"
+expect_wrm ok     "folder inside workdir, recursive" 1005.mockpbs "$W/run1"
+[[ ! -e "$W/run1" && -f "$W/keep.txt" ]] && ok "folder removed, siblings kept" || bad "folder removal" "$(ls -la "$W")"
+reset_tree
+expect_wrm ok     "relative path from inside workdir" 1005.mockpbs run1
+[[ ! -e "$W/run1" ]] && ok "relative path removed" || bad "relative path"
+expect_wrm ok     "missing path is skipped"        1005.mockpbs "$W/nope"
+grep -q $'1005.mockpbs\tp1\t'"$W/run1"'$' "$HOME/.agent_gate/workdir_rm.log" && ok "deletions logged" \
+    || bad "workdir_rm.log" "$(cat "$HOME/.agent_gate/workdir_rm.log" 2>&1)"
+
+reset_tree
+WPAT="not inside";      expect_wrm refuse "the workdir itself"          1005.mockpbs "$W"
+WPAT="not inside";      expect_wrm refuse "the workdir with trailing /" 1005.mockpbs "$W/"
+WPAT="ends in";         expect_wrm refuse "workdir/."                   1005.mockpbs "$W/."
+WPAT="not inside";      expect_wrm refuse "climbing out with .."        1005.mockpbs "$W/../data"
+WPAT="not inside";      expect_wrm refuse "through a symlinked folder"  1005.mockpbs "$W/link_to_data/reads"
+WPAT="empty path";      expect_wrm refuse "empty argument"              1005.mockpbs ""
+WPAT="not inside";      expect_wrm refuse "absolute path elsewhere"     1005.mockpbs "$HOME/secret"
+WPAT="no options";      expect_wrm refuse "rm-style flags"              1005.mockpbs -rf "$W/run1"
+data_intact && [[ -d "$W/run1" && -d "$HOME/secret" ]] && ok "nothing outside the workdir was touched" \
+    || bad "data damaged by refused calls" "$(ls -laR "$P1" "$HOME/secret")"
+
+expect_wrm ok     "symlink with trailing / removes only the link" 1005.mockpbs "$W/link_to_data/"
+[[ ! -L "$W/link_to_data" ]] && data_intact && ok "link gone, its target intact" || bad "symlink handling" "$(ls -laR "$P1")"
+
+reset_tree
+WPAT="nothing was deleted"; expect_wrm refuse "one bad path stops the whole call" 1005.mockpbs "$W/run1" "$W/../data"
+[[ -d "$W/run1" ]] && ok "good path kept when another is refused" || bad "partial deletion"
+
+WPAT="not inside";      expect_wrm refuse "p2 job deleting p1 workdir"  1008.mockpbs "$W/run1"
+WPAT="not in the gate's ledger"; expect_wrm refuse "job not in the ledger" 4242.mockpbs "$W/run1"
+WPAT="not in the gate's ledger"; expect_wrm refuse "your non-gate job"     999.mockpbs "$W/run1"
+WPAT="PBS_JOBID is not set"
+out="$(cd "$W" && env -u PBS_JOBID "$WRM" "$W/run1" 2>&1)"; rc=$?
+[[ $rc -ne 0 ]] && grep -q "$WPAT" <<< "$out" && ok "workdir_rm refuse: outside a PBS job" || bad "no PBS_JOBID (rc=$rc)" "$out"; WPAT=""
+printf '2026-01-01T00:00:00\t777.mockpbs\tsha\t%s\n' "$HOME/agent_jobs/jobs/good.sh" >> "$HOME/.agent_gate/ledger.tsv"
+WPAT="no workdir";      expect_wrm refuse "job from the old top-level jobs/" 777.mockpbs "$W/run1"
+[[ -d "$W/run1" ]] && ok "refused calls deleted nothing" || bad "refused call deleted run1"
+
+# job scripts may call workdir_rm (but plain rm -r stays banned, with a hint)
+cat > "$T/dyn/uses_wrm.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_p1_clean
+#PBS -l walltime=1:00:00,ncpus=1,mem=1G
+set -euo pipefail
+WRM=$HOME/.local/share/hportalc/bin/workdir_rm
+"$WRM" "$WORK/tmp" "$WORK/old_run"
+EOF
+expect_check_path ok "$T/dyn/uses_wrm.sh" "name=agent_p1_clean"
+out="$("$CHECKER" --config "$CONF" "$TESTS/fixtures/rm_rf.sh" 2>&1)"
+grep -q "HINT: .*workdir_rm\|workdir_rm PATH" <<< "$out" && ok "rm -r rejection suggests workdir_rm" || bad "missing workdir_rm hint" "$out"
+
+# ---------------------------------------------------------------------------
 echo "hpc_guard.py"
 mkdir -p "$T/proj/hpc_jobs" "$T/proj/scripts"
 cp "$TESTS/fixtures/good.sh" "$T/proj/hpc_jobs/agent_good.sh"

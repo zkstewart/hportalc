@@ -15,6 +15,7 @@
 #   - `set -u` (or `set -euo pipefail`) is required; around conda activate / module load,
 #     you can temporarily bracket with `set +u` ... `set -u`
 #   - no recursive/forced rm, chmod/chown, find -delete/-exec rm, ssh/scp, or nested qsub
+#     (to delete inside the project's workdir, use workdir_rm: see WRM below)
 #     (for single optional temp files use `rm file || true`; put large intermediates in $TMPDIR / $PBS_JOBFS)
 #   - no interactive (-I), held (-h), custom shell (-S), or disallowed #PBS options
 #   - note: qsub runs from projects/<project>/logs/, so always `cd` to your explicit STEPDIR (do not rely on $PBS_O_WORKDIR)
@@ -33,12 +34,17 @@ set -euo pipefail
 STAGE=/scratch/CHANGE_ME_USER/agent_work
 PROJECT=CHANGE_ME_PROJECT
 
+PROJ="${STAGE}/projects/${PROJECT}"
+
 # Inputs (read-only; never write here)
-INPUT="${STAGE}/data/${PROJECT}/CHANGE_ME_inputs/CHANGE_ME.fasta"
+INPUT="${PROJ}/data/CHANGE_ME.fasta"
 
 # Outputs: everything this job writes goes under WORKDIR
-WORKDIR="${STAGE}/data/${PROJECT}/CHANGE_ME_workdir"
+WORKDIR="${PROJ}/workdir"
 STEPDIR="${WORKDIR}/CHANGE_ME_step"
+
+# Deleting inside WORKDIR (rm -r is not allowed): "$WRM" "${STEPDIR}/tmp"
+WRM="$HOME/.local/share/hportalc/bin/workdir_rm"
 
 ####
 

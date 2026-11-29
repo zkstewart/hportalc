@@ -106,10 +106,12 @@ This creates:
 | Path | Contents | Agent can write? |
 |---|---|---|
 | `~/.local/share/agent_gate/bin/` | `agent_gate.sh`, `check_job_script.sh` | no |
+| `~/.local/share/hportalc/bin/` | `workdir_rm`, which jobs call to delete inside their project's `workdir/` | no |
 | `~/.config/agent_gate/agent_gate.conf` | limits, paths, denylist | no |
 | `~/agent_jobs/` | `STAGE_DIR`: everything the agent can upload to (moves with `STAGE_DIR`, step 5) | yes (via rsync) |
 | `~/agent_jobs/projects/<project>/jobs/` | job scripts, one folder per project listed in `PROJECTS` | yes |
 | `~/agent_jobs/projects/<project>/logs/` | PBS stdout/stderr for that project (default output location) | yes |
+| `~/agent_jobs/projects/<project>/workdir/` | job outputs; the only place jobs can delete (with `workdir_rm`) | yes |
 | `~/.agent_gate/` | audit log, job ledger, copies of submitted scripts | no |
 
 Check the "tools from a NON-login shell" section of the output. Forced commands
@@ -157,7 +159,7 @@ install the matching `rrsync` (a short Python 3 script from the rsync source) yo
    `RRSYNC_OPTS=(-no-del -munge)`.
 
 Re-running `install.sh` does not touch this file. It only replaces
-`agent_gate.sh` and `check_job_script.sh`.
+`agent_gate.sh`, `check_job_script.sh` and `workdir_rm`.
 
 If your rsync is older than 3.2.4, `rrsync` may be a Perl script under
 `/usr/share/doc/rsync/scripts/`. The old Perl version does not support `-no-del`
@@ -249,16 +251,16 @@ chmod 600 ~/.ssh/authorized_keys
 ## 7. [HPC] Protect your data
 
 ```bash
-~/hportalc/hpc/protect_data.sh /scratch/<HPC_USER>/agent_work/data/sampleA/{hic,hifiasm,nanopore}
+~/hportalc/hpc/protect_data.sh /scratch/<HPC_USER>/agent_work/projects/sampleA/data
 ```
 
 That's a dry run. Re-run with `--apply` once the list looks right. Use `--undo`
 when *you* need to change something.
 
 Do **not** protect the pipeline's work directory. Jobs need to write there.
-`protect_data.sh` works recursively, so protect each input folder rather than
-their parent if the work directory sits beside them (as in
-[projects.md](projects.md)).
+`protect_data.sh` works recursively, so protect `projects/<project>/data/`, not
+the whole project folder: its `jobs/`, `logs/` and `workdir/` must stay
+writable (see [projects.md](projects.md)).
 
 ## 8. [PC] Copy the gate config to your PC
 

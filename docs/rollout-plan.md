@@ -62,6 +62,8 @@ to `PROJECTS` first (setup.md, step 5).
 - [ ] Projects: `ssh hportalc qsub projects/notlisted/jobs/x.sh` → DENIED ("not listed in
       PROJECTS"); `ssh hportalc jobs smoke` lists the `sleep 60` job; its log is in
       `projects/smoke/logs/`.
+- [ ] A job that calls `workdir_rm` on a file in `projects/smoke/workdir/` removes it; one
+      that calls it on `projects/smoke/jobs/` fails with "not inside" and deletes nothing.
 
 ## Stage 3: agent drives it, qsub on "ask"
 
@@ -72,7 +74,7 @@ to `PROJECTS` first (setup.md, step 5).
 
 ## Stage 4: real pipeline
 
-- [ ] Add a project per sample (projects.md) and put its inputs and work directory under `data/<project>/`.
+- [ ] Add a project per sample (projects.md) and put its inputs in `projects/<project>/data/` (read-only).
 - [ ] Run one pipeline stage with the agent, qsub still on "ask".
 - [ ] Run two sessions on different projects at once; check each stays in its own folders and job limit.
 - [ ] Only after several clean runs, consider moving `qsub` to "allow".

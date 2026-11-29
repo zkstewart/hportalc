@@ -55,6 +55,7 @@ CHECK_BASH_SYNTAX="${CHECK_BASH_SYNTAX:-1}"
 
 problems=()
 reject() { problems+=("$1"); }
+delete_hint=0
 
 in_array() {
     local needle="$1"; shift
@@ -397,6 +398,7 @@ check_logical_line() {
     for pat in ${DENY_PATTERNS[@]+"${DENY_PATTERNS[@]}"}; do
         if [[ "$text" =~ $pat ]]; then
             reject "line $lno matches denied pattern /$pat/: ${text#"${text%%[![:space:]]*}"}"
+            [[ "$text" =~ (^|[^[:alnum:]_.-])(rm|find|unlink)[[:space:]] ]] && delete_hint=1
         fi
     done
 }
@@ -433,6 +435,10 @@ fi
 # ---------------------------------------------------------------------------
 if (( ${#problems[@]} > 0 )); then
     for p in "${problems[@]}"; do echo "REJECT: $p"; done
+    if (( delete_hint )); then
+        echo "HINT: to delete files or folders inside your project's workdir, use"
+        echo "      \$HOME/.local/share/hportalc/bin/workdir_rm PATH... (see docs/projects.md)"
+    fi
     exit 1
 fi
 

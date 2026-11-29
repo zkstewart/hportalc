@@ -10,7 +10,7 @@ when blocked, so the important limits are enforced outside the agent's control.
 
 | Concern | Main control | Backup |
 |---|---|---|
-| Deleting or overwriting input data | Read-only permissions (`protect_data.sh`) | Gate has no `rm`/`mv`; denylist rejects `rm -r`, `find -delete`, etc. in job scripts |
+| Deleting or overwriting input data | Read-only permissions (`protect_data.sh`) | Gate has no `rm`/`mv`; denylist rejects `rm -r`, `find -delete`, etc. in job scripts; jobs can only delete through `workdir_rm`, which refuses anything outside their own project's `workdir/` |
 | Running computation on the login node | Forced command: the key can only run the gate, which allows only light commands | `cat` capped at 1 MiB, `head`/`tail` line caps, `ls` without `-R` |
 | Oversized or runaway jobs | `check_job_script.sh` caps (cpus, mem, walltime, arrays) | Max active jobs per project (only projects you list can submit); every submission logged with a copy of the script |
 | Agent touching *your* jobs | `qdel` only accepts job IDs in the gate's ledger | Job name prefix `agent_` makes agent jobs obvious in `qstat` |
@@ -44,7 +44,10 @@ Your normal key (a separate line in `authorized_keys`) is unaffected.
    mistakes but can be dodged deliberately (`R=rm; $R -rf`, a helper script, Python's
    `shutil.rmtree`). It also only scans the submitted script, not programs it
    calls. **Read-only data is the real protection for inputs.** Anything that is
-   writable (the work directory) can be damaged by a job.
+   writable (the work directory) can be damaged by a job. `workdir_rm` makes
+   deletion inside `projects/<project>/workdir/` deliberate and contained, by
+   checking the real, resolved paths when the job runs (see projects.md), but
+   it also means a job *can* empty its project's workdir.
 
 2. **A job could edit the gate itself.** Because jobs run as you, a job could in
    principle rewrite `~/.ssh/authorized_keys` or `agent_gate.conf`. The denylist
