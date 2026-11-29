@@ -26,8 +26,8 @@
       "Write(~/.ssh/**)",
       "Edit(~/.config/agent_gate/**)",
       "Write(~/.config/agent_gate/**)",
-      "Edit(/path/to/hportalc/**)",
-      "Write(/path/to/hportalc/**)"
+      "Edit(//path/to/hportalc/**)",
+      "Write(//path/to/hportalc/**)"
     ]
   },
   "hooks": {

@@ -316,9 +316,17 @@ real pipeline. Move to the real project once a few trial runs have gone cleanly
 (Stage 4). In that project:
 
 1. Merge `local/claude/settings.json.example` into `.claude/settings.json`
-   (or `.claude/settings.local.json` if you don't want it committed). Replace
+   (or `.claude/settings.local.json` if you don't want it committed; if the
+   file already exists, merge the lists rather than overwriting it). Replace
    every `/path/to/hportalc` with where you cloned this repo. The hook command
    and the deny rules that protect the repo depend on it.
+   - In the `Edit(…)`/`Write(…)` rules, **keep the leading `//`**:
+     `Edit(//home/<you>/github/hportalc/**)`. Claude Code reads a single leading
+     `/` as relative to the project folder, so `Edit(/home/…)` would protect a
+     path that doesn't exist and leave the repo editable. `~/` also works:
+     `Edit(~/github/hportalc/**)`.
+   - The hook's `command` is an ordinary shell command, so it takes a normal
+     absolute path (one `/`).
 2. Optional: the hook's defaults (alias `hportalc`, config at
    `~/.config/agent_gate/agent_gate.conf`, and this repo's own
    `check_job_script.sh`) suit this guide, so it needs no config file. To change
@@ -327,6 +335,22 @@ real pipeline. Move to the real project once a few trial runs have gone cleanly
 3. Add the contents of `local/claude/CLAUDE.md.example` to the project's
    `CLAUDE.md`. Replace `/path/to/hportalc` there too, and if you moved
    `STAGE_DIR`, change its mentions of `~/agent_jobs/`.
+
+Then start a **new** conversation in the project: Claude Code reads settings and
+hooks when a session starts. Check that `ssh hportalc help` runs without a
+prompt and that `ssh hpc ls` (your personal alias) is refused.
+
+For example, for a project at `~/projects/myproject`:
+
+```
+~/projects/myproject/
+├── CLAUDE.md                     ← from CLAUDE.md.example
+├── .claude/settings.local.json   ← from settings.json.example
+└── hpc_jobs/                     ← the agent writes job scripts here
+```
+
+The hook, its checker and the gate config stay where they are (this repo and
+`~/.config/agent_gate/`); the project needs no copies.
 
 ### What the permission rules do
 
