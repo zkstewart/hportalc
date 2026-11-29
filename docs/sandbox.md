@@ -1,0 +1,80 @@
+# The sandbox: jobs and `run` can write only inside their workdir
+
+With `SANDBOX=1` in `agent_gate.conf`, the gate starts every agent job, and every
+`run` command, under `sandbox_exec`. It uses the Linux kernel's
+[Landlock](https://docs.kernel.org/userspace-api/landlock.html) feature to limit
+what the command, and everything it starts, can change on disk:
+
+| | Allowed | Refused |
+|---|---|---|
+| Create, write, truncate, rename, delete | inside `projects/<project>/workdir/`; a job's `$TMPDIR`/`$PBS_JOBFS`; `/dev` (for `/dev/null`); anything in `SANDBOX_JOB_WRITE_EXTRA` | everywhere else: inputs in `data/`, other projects, `jobs/` and `logs/`, your home, the gate's config, ledger and scripts |
+| Read and run programs | everywhere (default), or only `SANDBOX_READ_ROOTS` plus the project folder, if you set them | (with `SANDBOX_READ_ROOTS`) everything else |
+| TCP | jobs: connections to `SANDBOX_NET_PORTS` (default 80 and 443, for downloads); `run`: none | every other port, including ssh (22) and the PBS server, so a job cannot reach the login node or submit jobs from outside the sandbox |
+| Signals (Landlock ABI 6+) | processes inside the sandbox | processes outside it |
+
+The kernel enforces this, whatever does the deleting: `rm -rf`, Python's
+`shutil.rmtree`, `find -delete`, a tool's own clean-up, or a variable that was
+empty. A refused write fails with `Permission denied`. The sandbox cannot be
+lifted from inside, and `sandbox_exec` sets `no_new_privs`, so setuid programs
+can't step outside it either.
+
+## What this changes
+
+- **Job scripts may delete inside the workdir.** `rm -rf`, `rm -f` and `find -delete` are
+  allowed. The job-script denylist shrinks to `DENY_PATTERNS_SANDBOXED`:
+  `chmod`/`chown`/`setfacl`/`chattr` (Landlock doesn't cover permission changes),
+  and `ssh`/`scp`/`qsub` and friends (they would fail anyway, for lack of TCP).
+- **Helper scripts upload without content checks.** The local hook still
+  checks syntax, but uploads such as a pipeline repository's own scripts no
+  longer trip over their internal `rm -f`.
+- **`workdir_rm` is optional.** It still works, and logs to
+  `<workdir>/.workdir_rm.log` when run inside a sandboxed job.
+- **The `run` verb** (with `ENABLE_RUN=1`) runs a short shell command on the login
+  node: `ssh hportalc run PROJECT 'zcat x.paf.gz | head'`. It starts in
+  `projects/PROJECT/workdir/`, may write only there, has no TCP, runs at nice 19,
+  and is capped by `RUN_TIMEOUT_SECONDS`, `RUN_CPU_SECONDS` (per process),
+  `RUN_MEM_GB` (per process) and `RUN_MAX_OUTPUT_BYTES`. Only one runs at a time
+  per project. It is for the things that take seconds, such as a pipeline's
+  `status`/`decide` commands, `head` of a gzipped file or a quick count. Real
+  work still goes in jobs.
+
+## How a job is wrapped
+
+At `qsub`, after the usual checks, the gate:
+
+1. stores an exact copy of the script as `~/.agent_gate/scripts/<sha256>.sh`
+   (mode 500, outside `STAGE_DIR`: neither uploads nor jobs can change it);
+2. writes a wrapper: `#!/bin/bash`, the script's own `#PBS` lines, then
+   `exec sandbox_exec --write <workdir> --write-env TMPDIR ... -- <stored script>`;
+3. submits the wrapper, and keeps it as `~/.agent_gate/submitted/<jobid>.wrapper.sh`.
+
+The stored script runs with its own `#!` line (for example `#!/bin/bash -l`), so
+login-profile tools are on `PATH` as before. `XDG_CACHE_HOME` and
+`MPLCONFIGDIR` point at `<workdir>/.cache` when unset, because the home
+directory isn't writable. Tools that insist on writing to `~` print a warning or
+fail. Add a folder to `SANDBOX_JOB_WRITE_EXTRA` only if you must.
+
+## Requirements and checks
+
+- Landlock ABI **4 or newer** (Linux 6.7, or a distribution kernel with it
+  backported; RHEL 9.6+ ships ABI 6) on the **compute nodes**, and on the
+  **login node** for `run`. `hpc/install.sh` reports the login node's ABI. For a
+  compute node, submit a one-line job, or look at the first line of a sandboxed
+  job's output: a node without it stops the job at once, with
+  `sandbox_exec: this kernel's Landlock ABI is ...; refusing to run unprotected`.
+- A system Python 3.6+ (`SANDBOX_PYTHON`, default `/usr/bin/python3`). It is
+  run with `-I`, so `PYTHONPATH` and the current directory can't change it.
+- `timeout` and `nice` (coreutils) on the login node, for `run`.
+
+## What it does not cover
+
+- **Permission, ownership, timestamp and extended-attribute changes** outside the
+  workdir (`chmod`, `touch -d`, `setfacl`). Landlock doesn't restrict those. The
+  denylist catches the obvious commands, and none of them deletes data.
+- **Reads**, unless you set `SANDBOX_READ_ROOTS`. Without it a job can read
+  anything your account can, which matters if the account can see data the agent
+  must not.
+- **UDP and other non-TCP traffic.** Landlock limits TCP only. DNS still works.
+- **Everything inside the workdir.** A job can wipe its own project's workdir.
+  Copy out, or protect with `protect_data.sh`, results that matter.
+- **Jobs submitted without the gate**, such as your own: they aren't wrapped.

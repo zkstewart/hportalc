@@ -26,7 +26,8 @@
 # nothing is removed. Paths that don't exist are skipped (like rm -f) if they
 # would be inside the workdir, and refused if they would be outside it. The
 # workdir itself must be a real directory, not a symlink.
-# Each deletion is logged to $STATE_DIR/workdir_rm.log.
+# Each deletion is logged to $STATE_DIR/workdir_rm.log, or, inside a sandboxed job
+# (which cannot write there), to <workdir>/.workdir_rm.log.
 #
 # This guards against mistakes (an empty variable, a wrong "..", a symlink), not
 # against a script deliberately deleting files some other way.
@@ -136,6 +137,8 @@ for target in ${targets[@]+"${targets[@]}"}; do
     log_target="${target//$'\r'/ }"
     log_target="${log_target//$'\n'/ }"
     log_target="${log_target//$'\t'/ }"
-    printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$res" "$jobid" "$project" "$log_target" >> "$STATE_DIR/workdir_rm.log" 2>/dev/null || true
+    line="$(printf '%s\t%s\t%s\t%s\t%s' "$(date -Is)" "$res" "$jobid" "$project" "$log_target")"
+    { printf '%s\n' "$line" >> "$STATE_DIR/workdir_rm.log"; } 2>/dev/null \
+        || { printf '%s\n' "$line" >> "$workdir/.workdir_rm.log"; } 2>/dev/null || true
 done
 exit "$status"

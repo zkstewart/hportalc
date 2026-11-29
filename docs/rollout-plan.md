@@ -16,6 +16,11 @@ only move on once each one behaves as expected.
       with read-only group access to your data? (Strongest isolation; see threat-model.md.)
 - [ ] Any limits on job submission rate, total queued jobs, or login-node commands
       that `agent_gate.conf` should reflect?
+- [ ] Are short, capped commands on the login node acceptable (the `run` verb: seconds
+      of one core at nice 19, such as reading a gzipped file's first lines)? If not,
+      set `ENABLE_RUN=0`.
+- [ ] Is Linux Landlock enabled on the login and compute nodes
+      (`cat /sys/kernel/security/lsm` lists `landlock`)? `SANDBOX=1` depends on it.
 - [ ] Is `/scratch` backed up or purged? (This affects how much protection you need.)
 - [ ] Where do `qsub`/`qstat`/`qselect`/`rrsync` live (absolute paths)?
 

@@ -103,11 +103,58 @@ MAX_CAT_BYTES=1048576       # 1 MiB; also caps total bytes emitted by head/tail
 MAX_TAIL_LINES=2000
 
 # ---------------------------------------------------------------------------
+# Sandbox (Linux Landlock; see docs/sandbox.md)
+# ---------------------------------------------------------------------------
+# With SANDBOX=1 the gate runs every job, and every `run` command, under
+# sandbox_exec: the command and everything it starts can write ONLY inside the
+# project's workdir/ (plus the job's $TMPDIR/$PBS_JOBFS and /dev). Anything
+# else -- inputs, other projects, your home, the gate -- cannot be created,
+# changed, truncated, renamed or deleted, whatever tool or language tries.
+# This replaces the text denylist as the protection against accidental deletion,
+# so with SANDBOX=1 job scripts may use rm -rf etc. inside the workdir, and
+# helper scripts are uploaded without content checks.
+#
+# Needs Landlock ABI >= 4 on the compute nodes (and on the login node for `run`).
+# Check with:  /usr/bin/python3 -I ~/.local/share/agent_gate/bin/sandbox_exec --abi
+# If the kernel lacks it, sandboxed jobs stop at start-up rather than run unprotected.
+SANDBOX=1
+SANDBOX_PYTHON="/usr/bin/python3"   # system Python (>= 3.6) that runs sandbox_exec
+SANDBOX_MIN_ABI=4
+# Outgoing TCP ports jobs may connect to (downloads over http/https). Everything
+# else is refused, which also stops a job from ssh-ing back to the login node or
+# talking to the PBS server (so it cannot escape the sandbox or submit jobs).
+SANDBOX_NET_PORTS=(80 443)
+# Extra writable directories for jobs, if a tool insists on one (e.g. "/tmp").
+SANDBOX_JOB_WRITE_EXTRA=()
+# Readable directories. Empty = everything stays readable (default). If set,
+# jobs and `run` commands can read and execute only these, the project folder,
+# the writable dirs and the gate's own files -- an enforced privacy boundary.
+# List the system and tool folders jobs need, e.g.:
+#   SANDBOX_READ_ROOTS=(/usr /lib /lib64 /bin /sbin /etc /opt /proc /sys /var/spool/pbs
+#                       "$HPC_HOME/.bashrc" "$HPC_HOME/.bash_profile" "$HPC_HOME/various_programs" "$HPC_HOME/anaconda3")
+SANDBOX_READ_ROOTS=()
+
+# ---------------------------------------------------------------------------
+# `run`: short commands on the login node, inside the sandbox (needs SANDBOX=1)
+# ---------------------------------------------------------------------------
+#   ssh hportalc run PROJECT COMMAND...     (pipes, quotes etc. are allowed)
+# Runs from projects/PROJECT/workdir/, writable only there, with no TCP access,
+# at the lowest priority, one at a time per project, and with these caps:
+ENABLE_RUN=1
+RUN_TIMEOUT_SECONDS=120       # wall clock
+RUN_CPU_SECONDS=60            # per process
+RUN_MEM_GB=4                  # address space per process
+RUN_MAX_OUTPUT_BYTES=1048576  # stdout+stderr returned to the agent
+RUN_LOGIN_SHELL=1             # 1 = bash -l, so PATH/modules from your profile are available
+
+# ---------------------------------------------------------------------------
 # Content denylist (POSIX extended regex, matched against non-comment lines
 # after joining backslash line continuations)
 # ---------------------------------------------------------------------------
 # A speed bump against accidents, NOT a security boundary: a determined script
-# can always obfuscate. Read-only permissions on your data are the real backstop
+# can always obfuscate. With SANDBOX=1 only DENY_PATTERNS_SANDBOXED applies (to
+# job scripts; helper scripts are not checked). With SANDBOX=0, DENY_PATTERNS
+# applies and read-only permissions on your data are the real backstop
 # (see docs/threat-model.md).
 #
 # Note: `rm -f` is blocked along with `rm -r`/`-R`. To delete files or folders
@@ -124,4 +171,14 @@ DENY_PATTERNS=(
     '(^|[^[:alnum:]_.-])(ssh|scp|sftp)([[:space:];|&]|$)'                                                                 # no hopping to other hosts
     '(^|[^[:alnum:]_.-])(qsub|qdel|qalter|qrerun|qmove)([[:space:];|&]|$)'                                                # jobs must not bypass the gate
     '\.ssh|authorized_keys|agent_gate'                                                                                    # protect the gate itself
+)
+
+# Used instead of DENY_PATTERNS when SANDBOX=1. The sandbox already stops every
+# write outside the workdir; these remain because Landlock does not cover
+# permission and ownership changes, and because ssh/qsub from a job would fail
+# anyway (no TCP), so an early, clear rejection is kinder.
+DENY_PATTERNS_SANDBOXED=(
+    '(^|[^[:alnum:]_.-])(chmod|chown|chgrp|setfacl|chattr)([[:space:];|&]|$)'
+    '(^|[^[:alnum:]_.-])(ssh|scp|sftp)([[:space:];|&]|$)'
+    '(^|[^[:alnum:]_.-])(qsub|qdel|qalter|qrerun|qmove)([[:space:];|&]|$)'
 )

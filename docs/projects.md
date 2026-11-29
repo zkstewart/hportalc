@@ -34,8 +34,12 @@ What the gate **enforces**:
 - At most `MAX_ACTIVE_JOBS_PER_PROJECT` queued or running jobs per project
   (default 5). An optional overall cap, `MAX_ACTIVE_JOBS`, applies across all
   projects (default 0, meaning no overall cap).
-- Job scripts can't use `rm -r`, `find -delete` and similar. Instead they can
-  call `workdir_rm`, which only deletes inside that job's own
+- With `SANDBOX=1` (the default), every job, and every `run` command, can write
+  only inside its own `projects/<project>/workdir/`, enforced by the kernel
+  ([sandbox.md](sandbox.md)). So `rm -rf` is allowed in job scripts, and
+  `jobs/`, `logs/`, `data/` and other projects are out of reach of any job.
+- Without the sandbox, job scripts can't use `rm -r`, `find -delete` and similar.
+  Instead they can call `workdir_rm`, which only deletes inside that job's own
   `projects/<project>/workdir/` (see below).
 - `ssh hportalc jobs <project>` lists that project's jobs.
 
@@ -49,8 +53,12 @@ What is **convention** (the agent follows it because its `CLAUDE.md` says so):
 
 ## Deleting inside the workdir: `workdir_rm`
 
-Pipelines often need to clear out a failed step or large intermediates. Plain
-`rm -r` stays banned, because a typo or an empty variable can point it anywhere.
+With `SANDBOX=1` this helper is optional: plain `rm -rf` inside the workdir
+works, and anything outside it is refused by the kernel. It is still installed,
+and logs to `<workdir>/.workdir_rm.log` inside a sandboxed job.
+
+Without the sandbox, pipelines that need to clear out a failed step or large
+intermediates can't use plain `rm -r`: it stays banned, because a typo or an empty variable can point it anywhere.
 Job scripts use the helper instead:
 
 ```bash

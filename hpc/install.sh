@@ -2,7 +2,7 @@
 # install.sh -- install the agent gate into your HPC account (run this ON the HPC, as yourself).
 #
 # What it does (nothing else):
-#   * copies hpc/bin/*.sh to ~/.local/share/agent_gate/bin/ and workdir_rm to
+#   * copies agent_gate.sh, check_job_script.sh and sandbox_exec to ~/.local/share/agent_gate/bin/ and workdir_rm to
 #     ~/.local/share/hportalc/bin/ (old copies kept as *.~N~ backups)
 #   * creates ~/.config/agent_gate/agent_gate.conf from the example, ONLY if it does not exist
 #   * creates the staging dir (~/agent_jobs, with projects/<name>/{jobs,logs,workdir} for each
@@ -38,7 +38,7 @@ echo "Installing agent gate for $(id -un) (HOME=$HOME)"
 
 run mkdir -p "$BIN_DST" "$CONF_DIR"
 run chmod 700 "$CONF_DIR"
-for f in agent_gate.sh check_job_script.sh; do
+for f in agent_gate.sh check_job_script.sh sandbox_exec; do
     run install -m 700 --backup=numbered "$REPO/hpc/bin/$f" "$BIN_DST/$f"
 done
 # Jobs call workdir_rm, and job scripts may not mention "agent_gate" (denylist),
@@ -93,9 +93,24 @@ CHECK_CONF="$CONF"
 [[ -r "$CHECK_CONF" ]] || CHECK_CONF="$REPO/config/agent_gate.conf.example"
 env -i HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin" CHECK_CONF="$CHECK_CONF" bash -c '
     source "$CHECK_CONF" 2>/dev/null || exit 0
-    for t in "$QSUB" "$QSTAT" "$QDEL" "$QSELECT" "$RRSYNC" sha256sum readlink flock; do
+    for t in "$QSUB" "$QSTAT" "$QDEL" "$QSELECT" "$RRSYNC" sha256sum readlink flock timeout nice; do
         if p=$(command -v "$t"); then echo "  ok       $t -> $p"; else echo "  MISSING  $t  (set an absolute path in agent_gate.conf)"; fi
     done'
+
+echo
+echo "Sandbox (Landlock) on THIS machine:"
+SB_PY="${SANDBOX_PYTHON:-/usr/bin/python3}"
+if [[ -x "$SB_PY" ]]; then
+    abi="$("$SB_PY" -I "$REPO/hpc/bin/sandbox_exec" --abi 2>/dev/null || echo 0)"
+    if (( abi >= ${SANDBOX_MIN_ABI:-4} )); then
+        echo "  ok       Landlock ABI $abi (need >= ${SANDBOX_MIN_ABI:-4})"
+    else
+        echo "  MISSING  Landlock ABI is ${abi:-0}, need >= ${SANDBOX_MIN_ABI:-4}: with SANDBOX=1, 'run' will refuse here."
+    fi
+    echo "  Compute nodes may differ: check there with a job running '$SB_PY -I ~/.local/share/agent_gate/bin/sandbox_exec --abi'."
+else
+    echo "  MISSING  $SB_PY (set SANDBOX_PYTHON in agent_gate.conf to a Python >= 3.6)"
+fi
 
 cat <<EOF
 

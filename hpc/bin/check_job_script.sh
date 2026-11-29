@@ -14,6 +14,11 @@
 # only line endings, bash syntax, and content denylist patterns (useful for
 # non-PBS helper .sh scripts uploaded alongside jobs).
 #
+# With SANDBOX=1 in the config, jobs run under sandbox_exec, which stops every
+# write outside the project's workdir. Then job scripts are checked against the
+# short DENY_PATTERNS_SANDBOXED list instead of DENY_PATTERNS, and helper
+# scripts (--content-only) get only the line-ending and syntax checks.
+#
 # The policy (limits, denylist) lives in agent_gate.conf; see config/agent_gate.conf.example.
 
 set -uo pipefail
@@ -44,6 +49,18 @@ source "$CONF"
 STAGE_DIR="${STAGE_DIR%/}"
 
 declare -p DENY_PATTERNS >/dev/null 2>&1 || DENY_PATTERNS=()
+declare -p DENY_PATTERNS_SANDBOXED >/dev/null 2>&1 || DENY_PATTERNS_SANDBOXED=()
+SANDBOX="${SANDBOX:-0}"
+[[ "$SANDBOX" == 1 ]] || SANDBOX=0
+if (( SANDBOX )); then
+    if (( CONTENT_ONLY )); then
+        ACTIVE_PATTERNS=()                  # helpers: nothing they do can reach outside the workdir
+    else
+        ACTIVE_PATTERNS=(${DENY_PATTERNS_SANDBOXED[@]+"${DENY_PATTERNS_SANDBOXED[@]}"})
+    fi
+else
+    ACTIVE_PATTERNS=(${DENY_PATTERNS[@]+"${DENY_PATTERNS[@]}"})
+fi
 declare -p ALLOWED_W_DIRECTIVES >/dev/null 2>&1 || ALLOWED_W_DIRECTIVES=(depend)
 declare -p ALLOWED_PBS_OPTS >/dev/null 2>&1 || ALLOWED_PBS_OPTS=(N l P j o e W J)
 declare -p ALLOWED_QUEUES >/dev/null 2>&1 || ALLOWED_QUEUES=()
@@ -395,10 +412,10 @@ check_logical_line() {
     if [[ "$text" =~ $nounset_re ]]; then
         has_nounset=1
     fi
-    for pat in ${DENY_PATTERNS[@]+"${DENY_PATTERNS[@]}"}; do
+    for pat in ${ACTIVE_PATTERNS[@]+"${ACTIVE_PATTERNS[@]}"}; do
         if [[ "$text" =~ $pat ]]; then
             reject "line $lno matches denied pattern /$pat/: ${text#"${text%%[![:space:]]*}"}"
-            [[ "$pat" =~ (^|[^[:alnum:]_])(rm|unlink|shred|truncate|delete)([^[:alnum:]_]|$) ]] && delete_hint=1
+            (( ! SANDBOX )) && [[ "$pat" =~ (^|[^[:alnum:]_])(rm|unlink|shred|truncate|delete)([^[:alnum:]_]|$) ]] && delete_hint=1
         fi
     done
 }
@@ -443,13 +460,14 @@ if (( ${#problems[@]} > 0 )); then
 fi
 
 if (( CONTENT_ONLY )); then
-    echo "OK: content-only checks passed"
+    if (( SANDBOX )); then echo "OK: content-only checks passed (sandboxed: syntax only)"; else echo "OK: content-only checks passed"; fi
     exit 0
 fi
 
-printf 'OK: name=%s ncpus=%s mem=%sG walltime=%sh%s\n' \
+printf 'OK: name=%s ncpus=%s mem=%sG walltime=%sh%s%s\n' \
     "$job_name" "$ncpus" \
     "$(awk -v k="$mem_kb" 'BEGIN{printf "%.1f", k/1048576}')" \
     "$(awk -v s="$walltime_s" 'BEGIN{printf "%.2f", s/3600}')" \
-    "$( (( has_array )) && echo " array=$array_n" )"
+    "$( (( has_array )) && echo " array=$array_n" )" \
+    "$( (( SANDBOX )) && echo " sandboxed" )"
 exit 0

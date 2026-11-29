@@ -8,7 +8,8 @@
       "Bash(ssh hportalc ls:*)",
       "Bash(ssh hportalc head:*)",
       "Bash(ssh hportalc tail:*)",
-      "Bash(ssh hportalc cat:*)"
+      "Bash(ssh hportalc cat:*)",
+      "Bash(ssh hportalc run:*)"
     ],
     "ask": [
       "Bash(ssh hportalc qsub:*)",

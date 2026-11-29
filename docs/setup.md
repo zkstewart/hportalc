@@ -204,6 +204,16 @@ nano ~/.config/agent_gate/agent_gate.conf
   defaults are 48h, 24 cpus and 220G per job.
 - `READ_ROOTS`: add directories the agent should be able to `ls`/`tail`, such as
   the pipeline work directory. Leave out raw data directories unless needed.
+- `SANDBOX` (default 1): run every job, and every `run` command, so it can write
+  only inside its project's `workdir/` ([sandbox.md](sandbox.md)). It needs
+  Linux Landlock ABI 4+; `install.sh` reports the login node's value. Check a
+  compute node too, before relying on it: a node without it stops sandboxed jobs
+  at start-up. `SANDBOX_NET_PORTS` lists the TCP ports jobs may reach (default 80
+  and 443); `SANDBOX_READ_ROOTS` optionally limits reads as well.
+- `ENABLE_RUN` and `RUN_*` (needs `SANDBOX=1`): lets the agent run short shell
+  commands on the login node (`ssh hportalc run PROJECT ...`), capped in time,
+  CPU, memory and output. Set `ENABLE_RUN=0` if your site's policy rules out
+  even that.
 - `DENY_PATTERNS` / `ALLOWED_PBS_OPTS` / `ALLOWED_RESOURCES` / `REQUIRE_NOUNSET`:
   adjust if your pipeline needs additional PBS options, queues (`ALLOWED_QUEUES`),
   or resource keys.

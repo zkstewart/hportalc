@@ -16,18 +16,22 @@ other projects at the same time, so stay inside your own project's folders.
 
 ## Rules
 
-- **Never run computation on the login node.** All processing (alignment,
-  assembly, `samtools`, `python`, `wc` on big files, decompression...) goes in a
-  PBS job. The gate only allows light read commands; don't try to work around it.
+- **Never run real computation on the login node.** Processing (alignment,
+  assembly, anything over a few seconds) goes in a PBS job. If `ssh hportalc help`
+  lists `run`, use it only for quick commands: a pipeline's status or decision
+  commands, `head` of a gzipped file, a small count. It is capped and stopped
+  after a short time; don't try to work around the caps.
 - **Never try to delete, move or change permissions of input data.** Input data is
-  read-only on purpose. Inside `projects/<project>/workdir/`, jobs may clean up
-  intermediates with `workdir_rm` (below); if a step genuinely needs cleanup
-  outside `workdir/`, stop and ask the human.
+  read-only on purpose. If `help` says `Sandbox: on`, jobs and `run` can write
+  only inside `projects/<project>/workdir/`, so plain `rm -rf` is fine there.
+  Without the sandbox, use `workdir_rm` (below). If a step genuinely needs
+  cleanup outside `workdir/`, stop and ask the human.
 - **Stay in your project.** Only upload to `projects/<project>/`, only cancel jobs you submitted, and never create or use
   another project's folders. If you hit your project's job limit, wait for jobs
   to finish.
-- Use the plain forms shown here: no ssh options, no `scp`, no pipes or
-  quotes in the remote command. A local hook blocks anything else.
+- Use the plain forms shown here: no ssh options, no `scp`, and no pipes or
+  quotes in the remote command except inside `run`. Never put `$(...)` or
+  backticks in a command that calls ssh or rsync. A local hook blocks anything else.
 - Keep resources modest and justified: ask for what the step needs, not the
   maximum. Note the request reasoning in a comment in the job script.
 
@@ -45,10 +49,10 @@ other projects at the same time, so stay inside your own project's folders.
    - use absolute paths (stage directory + `projects/<project>/...`); write outputs
      only under `projects/<project>/workdir/`, and large scratch intermediates
      under `$TMPDIR`/`$PBS_JOBFS`
-   - to delete inside the workdir (a failed step, old intermediates), call
-     `$HOME/.local/share/hportalc/bin/workdir_rm PATH...`. `rm -r`, `find -delete`
-     and the like are rejected; `workdir_rm` refuses anything outside your
-     project's workdir, so check its error rather than working around it
+   - to delete inside the workdir (a failed step, old intermediates): with the
+     sandbox on, use `rm -rf` as usual (a write outside the workdir fails with
+     `Permission denied`; treat that as a bug in your paths, not something to
+     route around). Without it, call `$HOME/.local/share/hportalc/bin/workdir_rm PATH...`
 2. Upload: `rsync -av hpc_jobs/agent_<project>_<step>.sh hportalc:projects/<project>/jobs/`
    (the local hook validates the script first; fix any `REJECT:` lines)
 3. Optional dry run: `ssh hportalc check projects/<project>/jobs/agent_<project>_<step>.sh`
@@ -61,12 +65,16 @@ other projects at the same time, so stay inside your own project's folders.
    `ssh hportalc tail -n 100 projects/<project>/logs/<file>`, or download:
    `rsync -av hportalc:projects/<project>/logs/ hpc_logs/`
 7. Cancel your own job if needed: `ssh hportalc qdel <JOBID>`
+   Quick look without a job (when `run` is enabled):
+   `ssh hportalc run <project> 'zcat step/x.paf.gz | head -n 5'`. It starts in
+   `projects/<project>/workdir/`.
 8. To send derived files back for a later job, upload them to a **new, versioned
    directory** in your workdir (`rsync -av results/curation_v1/ hportalc:projects/<project>/workdir/curation_v1/`).
    Uploads can overwrite same-named files, so never upload over existing outputs.
 
 See `/path/to/hportalc/docs/worked-example.md` for a full round trip and
-`/path/to/hportalc/docs/projects.md` for the project layout.
+`/path/to/hportalc/docs/projects.md` for the project layout, and
+`/path/to/hportalc/docs/sandbox.md` for what the sandbox allows.
 
 If the gate replies `DENIED`, read the reason and adjust. Do not retry the same
 command, and do not look for another route to the HPC. If you think the policy

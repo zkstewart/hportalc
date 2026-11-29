@@ -10,8 +10,8 @@ when blocked, so the important limits are enforced outside the agent's control.
 
 | Concern | Main control | Backup |
 |---|---|---|
-| Deleting or overwriting input data | Read-only permissions (`protect_data.sh`) | Gate has no `rm`/`mv`; denylist rejects `rm -r`, `find -delete`, etc. in job scripts; jobs can only delete through `workdir_rm`, which refuses anything outside their own project's `workdir/` |
-| Running computation on the login node | Forced command: the key can only run the gate, which allows only light commands | `cat` capped at 1 MiB, `head`/`tail` line caps, `ls` without `-R` |
+| Deleting or overwriting data outside the workdir | **Sandbox** (`SANDBOX=1`): every job and `run` command can write only inside its project's `workdir/`, enforced by the kernel ([sandbox.md](sandbox.md)) | Read-only permissions on inputs (`protect_data.sh`); gate has no `rm`/`mv`; without the sandbox, the denylist and `workdir_rm` |
+| Running computation on the login node | Forced command: the key can only run the gate, which allows only light commands | `cat` capped at 1 MiB, `head`/`tail` line caps, `ls` without `-R`; `run` capped in wall time, CPU seconds, memory and output, at nice 19, one at a time per project |
 | Oversized or runaway jobs | `check_job_script.sh` caps (cpus, mem, walltime, arrays) | Max active jobs per project (only projects you list can submit); every submission logged with a copy of the script |
 | Agent touching *your* jobs | `qdel` only accepts job IDs in the gate's ledger | Job name prefix `agent_` makes agent jobs obvious in `qstat` |
 | Agent using your personal key or alias | `IdentitiesOnly`/`IdentityAgent none` on the alias; separate ControlPath | Claude Code deny rules for `~/.ssh/**`, `ssh hpc`, `ssh-add`; hook blocks other hosts and ssh options |
@@ -39,8 +39,11 @@ Your normal key (a separate line in `authorized_keys`) is unaffected.
 
 ## Known gaps (read these)
 
-1. **Jobs run as you.** A PBS job has all of your filesystem permissions. The
-   denylist in `check_job_script.sh` is pattern matching. It catches honest
+1. **Jobs run as you.** *With `SANDBOX=1` this gap is closed for writes: see
+   [sandbox.md](sandbox.md) for what the sandbox does and does not cover
+   (permission changes, reads unless `SANDBOX_READ_ROOTS` is set, non-TCP
+   traffic). The rest of this item describes `SANDBOX=0`.* A PBS job has all of
+   your filesystem permissions. The denylist in `check_job_script.sh` is pattern matching. It catches honest
    mistakes but can be dodged deliberately (`R=rm; $R -rf`, a helper script, Python's
    `shutil.rmtree`). It also only scans the submitted script, not programs it
    calls. **Read-only data is the real protection for inputs.** Anything that is
@@ -49,7 +52,10 @@ Your normal key (a separate line in `authorized_keys`) is unaffected.
    checking the real, resolved paths when the job runs (see projects.md), but
    it also means a job *can* empty its project's workdir.
 
-2. **A job could edit the gate itself.** Because jobs run as you, a job could in
+2. **A job could edit the gate itself.** *Closed by `SANDBOX=1`: a sandboxed job
+   cannot write `~/.ssh`, the config or the gate's files, and cannot open TCP
+   connections except to the allowed ports, so it cannot ssh to the login node to
+   get round the sandbox.* Without the sandbox: because jobs run as you, a job could in
    principle rewrite `~/.ssh/authorized_keys` or `agent_gate.conf`. The denylist
    rejects scripts that mention `.ssh`, `authorized_keys` or `agent_gate`, but
    that is the same weak kind of check. Mitigations:
