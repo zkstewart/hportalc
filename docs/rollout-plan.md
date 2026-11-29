@@ -20,7 +20,7 @@ only move on once each one behaves as expected.
       of one core at nice 19, such as reading a gzipped file's first lines)? If not,
       set `ENABLE_RUN=0`.
 - [ ] Is Linux Landlock enabled on the login and compute nodes
-      (`cat /sys/kernel/security/lsm` lists `landlock`)? `SANDBOX=1` depends on it.
+      (`cat /sys/kernel/security/lsm` lists `landlock`)? The sandbox depends on it.
 - [ ] Is `/scratch` backed up or purged? (This affects how much protection you need.)
 - [ ] Where do `qsub`/`qstat`/`qselect`/`rrsync` live (absolute paths)?
 
@@ -29,7 +29,7 @@ only move on once each one behaves as expected.
 - [ ] `tests/run_tests.sh` passes.
 - [ ] Feed the hook a few commands by hand (setup.md step 11) and check the decisions.
 - [ ] Run `hpc/bin/check_job_script.sh --config <conf> <script>` on some real
-      pipeline job scripts and tune limits and denylist so honest scripts pass.
+      pipeline job scripts and tune the limits so honest scripts pass.
 
 ## Stage 2: gate installed, human drives it
 
@@ -52,7 +52,7 @@ to `PROJECTS` first (setup.md, step 5).
 - [ ] Submit a trivial job (`sleep 60; echo hi`) with tiny resources; `qstat`; read the log.
 - [ ] `ssh hportalc qdel <one of YOUR non-agent jobs>` → DENIED.
 - [ ] `ssh hportalc cat /etc/passwd` → DENIED; `cat` of a big file → DENIED.
-- [ ] Submit a script containing `rm -rf` or `chmod` → DENIED with reasons.
+- [ ] Submit a script containing `chmod` → DENIED with reasons.
 - [ ] Protected data: from a normal shell, `touch` a file in a protected dir → Permission denied.
 - [ ] Check `~/.agent_gate/gate.log` and `ledger.tsv` recorded all of the above.
 - [ ] Locking works on your home filesystem: the first `ssh hportalc qsub …` succeeds.
@@ -67,8 +67,13 @@ to `PROJECTS` first (setup.md, step 5).
 - [ ] Projects: `ssh hportalc qsub projects/notlisted/jobs/x.sh` → DENIED ("not listed in
       PROJECTS"); `ssh hportalc jobs smoke` lists the `sleep 60` job; its log is in
       `projects/smoke/logs/`.
-- [ ] A job that calls `workdir_rm` on a file in `projects/smoke/workdir/` removes it; one
-      that calls it on `projects/smoke/jobs/` fails with "not inside" and deletes nothing.
+- [ ] Sandbox: a job that runs `rm -rf` on a folder in `projects/smoke/workdir/` removes it;
+      one that writes to, or `rm -rf`s, `projects/smoke/jobs/` or a dummy folder outside the
+      workdir gets "Permission denied" and changes nothing; one that reads a file outside
+      the read roots gets "Permission denied"; `curl https://...` works and a connection
+      to port 22 is refused.
+- [ ] `run`: `ssh hportalc run smoke 'pwd; echo hi | tr a-z A-Z'` works; a write outside
+      the workdir is refused; `run smoke sleep 999` is stopped at `RUN_TIMEOUT_SECONDS`.
 
 ## Stage 3: agent drives it, qsub on "ask"
 

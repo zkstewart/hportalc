@@ -21,7 +21,7 @@ HPC_HOME="__HPC_HOME__"
 # relative path it uses. Suggested layout (see docs/projects.md):
 #   $STAGE_DIR/projects/<project>/jobs/     job scripts the agent uploads
 #   $STAGE_DIR/projects/<project>/logs/     scheduler stdout/stderr (default)
-#   $STAGE_DIR/projects/<project>/workdir/  job outputs; jobs may delete here with workdir_rm
+#   $STAGE_DIR/projects/<project>/workdir/  job outputs; the only place jobs and `run` can write
 #   $STAGE_DIR/projects/<project>/data/     your inputs (make them read-only)
 # Point STAGE_DIR at a working directory on /scratch if the agent should upload
 # inputs, run jobs and download outputs there (keeping STATE_DIR outside it).
@@ -105,37 +105,43 @@ MAX_TAIL_LINES=2000
 # ---------------------------------------------------------------------------
 # Sandbox (Linux Landlock; see docs/sandbox.md)
 # ---------------------------------------------------------------------------
-# With SANDBOX=1 the gate runs every job, and every `run` command, under
-# sandbox_exec: the command and everything it starts can write ONLY inside the
-# project's workdir/ (plus the job's $TMPDIR/$PBS_JOBFS and /dev). Anything
-# else -- inputs, other projects, your home, the gate -- cannot be created,
-# changed, truncated, renamed or deleted, whatever tool or language tries.
-# This replaces the text denylist as the protection against accidental deletion,
-# so with SANDBOX=1 job scripts may use rm -rf etc. inside the workdir, and
-# helper scripts are uploaded without content checks.
+# The gate runs every job, and every `run` command, under sandbox_exec. The
+# command and everything it starts:
+#   * can write ONLY inside the project's workdir/ (plus a job's $TMPDIR and
+#     $PBS_JOBFS, /dev, and SANDBOX_JOB_WRITE_EXTRA): inputs, other projects,
+#     your home and the gate can't be created, changed, truncated, renamed or
+#     deleted, whatever tool or language tries;
+#   * can read ONLY SANDBOX_READ_ROOTS, STAGE_DIR and READ_ROOTS;
+#   * can open TCP connections only to SANDBOX_NET_PORTS (jobs) or none (run).
 #
-# Needs Landlock ABI >= 4 on the compute nodes (and on the login node for `run`).
-# Check with:  /usr/bin/python3 -I ~/.local/share/agent_gate/bin/sandbox_exec --abi
-# If the kernel lacks it, sandboxed jobs stop at start-up rather than run unprotected.
-SANDBOX=1
+# Needs Landlock ABI >= 4 on the login and compute nodes. Check with:
+#   /usr/bin/python3 -I ~/.local/share/agent_gate/bin/sandbox_exec --abi
+# On a node without it, jobs stop at start-up rather than run unprotected.
 SANDBOX_PYTHON="/usr/bin/python3"   # system Python (>= 3.6) that runs sandbox_exec
 SANDBOX_MIN_ABI=4
 # Outgoing TCP ports jobs may connect to (downloads over http/https). Everything
 # else is refused, which also stops a job from ssh-ing back to the login node or
-# talking to the PBS server (so it cannot escape the sandbox or submit jobs).
+# talking to the PBS server (so it can't escape the sandbox or submit jobs).
 SANDBOX_NET_PORTS=(80 443)
 # Extra writable directories for jobs, if a tool insists on one (e.g. "/tmp").
 SANDBOX_JOB_WRITE_EXTRA=()
-# Readable directories. Empty = everything stays readable (default). If set,
-# jobs and `run` commands can read and execute only these, the project folder,
-# the writable dirs and the gate's own files -- an enforced privacy boundary.
-# List the system and tool folders jobs need, e.g.:
-#   SANDBOX_READ_ROOTS=(/usr /lib /lib64 /bin /sbin /etc /opt /proc /sys /var/spool/pbs
-#                       "$HPC_HOME/.bashrc" "$HPC_HOME/.bash_profile" "$HPC_HOME/various_programs" "$HPC_HOME/anaconda3")
-SANDBOX_READ_ROOTS=()
+# What jobs and `run` may read and execute, besides STAGE_DIR and READ_ROOTS:
+# the system, the cluster's software tree, and the tools in your home that jobs
+# use (including the shell profile that `#!/bin/bash -l` reads). Everything
+# else -- other scratch folders, the rest of your home -- is unreadable, so data
+# the agent must not see stays out of reach. A tool that fails with
+# "Permission denied" while reading usually means a folder is missing here.
+# (Required: the gate refuses to start with this empty. "/" is refused.)
+SANDBOX_READ_ROOTS=(
+    /usr /lib /lib64 /bin /sbin /etc /opt /proc /sys /run /var /tmp
+    /mnt/weka/pkg                                  # aqua's module software tree
+    "$HPC_HOME/.bashrc" "$HPC_HOME/.bash_profile" "$HPC_HOME/.profile"
+    "$HPC_HOME/anaconda3" "$HPC_HOME/various_programs" "$HPC_HOME/.local" "$HPC_HOME/bin"
+    "$HPC_HOME/.pixi" "$HPC_HOME/launchers" "$HPC_HOME/scripts"
+)
 
 # ---------------------------------------------------------------------------
-# `run`: short commands on the login node, inside the sandbox (needs SANDBOX=1)
+# `run`: short commands on the login node, inside the sandbox
 # ---------------------------------------------------------------------------
 #   ssh hportalc run PROJECT COMMAND...     (pipes, quotes etc. are allowed)
 # Runs from projects/PROJECT/workdir/, writable only there, with no TCP access,
@@ -148,37 +154,12 @@ RUN_MAX_OUTPUT_BYTES=1048576  # stdout+stderr returned to the agent
 RUN_LOGIN_SHELL=1             # 1 = bash -l, so PATH/modules from your profile are available
 
 # ---------------------------------------------------------------------------
-# Content denylist (POSIX extended regex, matched against non-comment lines
+# Job-script denylist (POSIX extended regex, matched against non-comment lines
 # after joining backslash line continuations)
 # ---------------------------------------------------------------------------
-# A speed bump against accidents, NOT a security boundary: a determined script
-# can always obfuscate. With SANDBOX=1 only DENY_PATTERNS_SANDBOXED applies (to
-# job scripts; helper scripts are not checked). With SANDBOX=0, DENY_PATTERNS
-# applies and read-only permissions on your data are the real backstop
-# (see docs/threat-model.md).
-#
-# Note: `rm -f` is blocked along with `rm -r`/`-R`. To delete files or folders
-# inside a project's workdir/, jobs can call ~/.local/share/hportalc/bin/workdir_rm
-# (see docs/projects.md). For optional single-file cleanup under `set -euo pipefail`,
-# use `rm tmp.txt || true`, and put large temporary intermediates in $TMPDIR /
-# $PBS_JOBFS so PBS cleans them up on exit.
+# The sandbox stops every write outside the workdir, so deleting is allowed.
+# What Landlock does not cover is permission and ownership changes, so those
+# commands are rejected. A speed bump against accidents, not a boundary.
 DENY_PATTERNS=(
-    '(^|[^[:alnum:]_.-])rm[[:space:]]+([^;|&]*[[:space:]])?(-[[:alnum:]]*[rRf]|--recursive|--force)([[:space:];|&]|$)'   # recursive/forced rm (any arg position)
-    '(^|[^[:alnum:]_.-])(chmod|chown|chgrp|setfacl|chattr)([[:space:];|&]|$)'                                             # could undo read-only protection
-    '(^|[^[:alnum:]_.-])find[[:space:]][^;|&]*(-delete([[:space:];|&]|$)|-exec(dir)?[[:space:]]+([^;|&]*[^[:alnum:]_.-])?rm([[:space:];|&]|$))'
-    '(^|[^[:alnum:]_.-])(shred|truncate|unlink)([[:space:];|&]|$)'
-    '(^|[^[:alnum:]_.-])rsync[[:space:]]+[^;|&]*--(del([[:space:];|&]|$)|delete|remove-source-files)'
-    '(^|[^[:alnum:]_.-])(ssh|scp|sftp)([[:space:];|&]|$)'                                                                 # no hopping to other hosts
-    '(^|[^[:alnum:]_.-])(qsub|qdel|qalter|qrerun|qmove)([[:space:];|&]|$)'                                                # jobs must not bypass the gate
-    '\.ssh|authorized_keys|agent_gate'                                                                                    # protect the gate itself
-)
-
-# Used instead of DENY_PATTERNS when SANDBOX=1. The sandbox already stops every
-# write outside the workdir; these remain because Landlock does not cover
-# permission and ownership changes, and because ssh/qsub from a job would fail
-# anyway (no TCP), so an early, clear rejection is kinder.
-DENY_PATTERNS_SANDBOXED=(
     '(^|[^[:alnum:]_.-])(chmod|chown|chgrp|setfacl|chattr)([[:space:];|&]|$)'
-    '(^|[^[:alnum:]_.-])(ssh|scp|sftp)([[:space:];|&]|$)'
-    '(^|[^[:alnum:]_.-])(qsub|qdel|qalter|qrerun|qmove)([[:space:];|&]|$)'
 )

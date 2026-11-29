@@ -22,10 +22,10 @@ other projects at the same time, so stay inside your own project's folders.
   commands, `head` of a gzipped file, a small count. It is capped and stopped
   after a short time; don't try to work around the caps.
 - **Never try to delete, move or change permissions of input data.** Input data is
-  read-only on purpose. If `help` says `Sandbox: on`, jobs and `run` can write
-  only inside `projects/<project>/workdir/`, so plain `rm -rf` is fine there.
-  Without the sandbox, use `workdir_rm` (below). If a step genuinely needs
-  cleanup outside `workdir/`, stop and ask the human.
+  read-only on purpose. Jobs and `run` are sandboxed: they can write only inside
+  `projects/<project>/workdir/` (plain `rm -rf` is fine there) and read only the
+  configured folders. If a step genuinely needs cleanup outside `workdir/`, or a
+  tool needs a folder it can't read, stop and ask the human.
 - **Stay in your project.** Only upload to `projects/<project>/`, only cancel jobs you submitted, and never create or use
   another project's folders. If you hit your project's job limit, wait for jobs
   to finish.
@@ -49,10 +49,9 @@ other projects at the same time, so stay inside your own project's folders.
    - use absolute paths (stage directory + `projects/<project>/...`); write outputs
      only under `projects/<project>/workdir/`, and large scratch intermediates
      under `$TMPDIR`/`$PBS_JOBFS`
-   - to delete inside the workdir (a failed step, old intermediates): with the
-     sandbox on, use `rm -rf` as usual (a write outside the workdir fails with
-     `Permission denied`; treat that as a bug in your paths, not something to
-     route around). Without it, call `$HOME/.local/share/hportalc/bin/workdir_rm PATH...`
+   - to delete inside the workdir (a failed step, old intermediates), use `rm -rf`
+     as usual. A write outside the workdir fails with `Permission denied`: treat
+     that as a bug in your paths, not something to route around
 2. Upload: `rsync -av hpc_jobs/agent_<project>_<step>.sh hportalc:projects/<project>/jobs/`
    (the local hook validates the script first; fix any `REJECT:` lines)
 3. Optional dry run: `ssh hportalc check projects/<project>/jobs/agent_<project>_<step>.sh`

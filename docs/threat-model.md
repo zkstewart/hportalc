@@ -10,7 +10,8 @@ when blocked, so the important limits are enforced outside the agent's control.
 
 | Concern | Main control | Backup |
 |---|---|---|
-| Deleting or overwriting data outside the workdir | **Sandbox** (`SANDBOX=1`): every job and `run` command can write only inside its project's `workdir/`, enforced by the kernel ([sandbox.md](sandbox.md)) | Read-only permissions on inputs (`protect_data.sh`); gate has no `rm`/`mv`; without the sandbox, the denylist and `workdir_rm` |
+| Deleting or overwriting data outside the workdir | **Sandbox**: every job and `run` command can write only inside its project's `workdir/`, enforced by the kernel ([sandbox.md](sandbox.md)) | Read-only permissions on inputs (`protect_data.sh`), which also covers uploads; gate has no `rm`/`mv` |
+| Exposing data the agent must not see | **Sandbox** read limits: jobs and `run` read only `SANDBOX_READ_ROOTS`, `STAGE_DIR` and `READ_ROOTS` | `ls`/`cat`/`head`/`tail` only inside `STAGE_DIR` and `READ_ROOTS` |
 | Running computation on the login node | Forced command: the key can only run the gate, which allows only light commands | `cat` capped at 1 MiB, `head`/`tail` line caps, `ls` without `-R`; `run` capped in wall time, CPU seconds, memory and output, at nice 19, one at a time per project |
 | Oversized or runaway jobs | `check_job_script.sh` caps (cpus, mem, walltime, arrays) | Max active jobs per project (only projects you list can submit); every submission logged with a copy of the script |
 | Agent touching *your* jobs | `qdel` only accepts job IDs in the gate's ledger | Job name prefix `agent_` makes agent jobs obvious in `qstat` |
@@ -32,52 +33,39 @@ X11 forwarding and PTY allocation. The gate splits the request into words and
 never `eval`s it. For `rsync`, the gate verifies `--server`, blocks destructive
 and symlink-following flags (`--delete*`, `--del`, `--remove-source-files`,
 `-L`/`-K`), and hands off to `rrsync -no-del -munge` rooted at `STAGE_DIR`. For
-all other commands, shell syntax such as `;`, `|`, `$( )` or quotes is rejected
-outright, so there is no way to chain an extra command onto an allowed one.
+all other commands except `run`, shell syntax such as `;`, `|`, `$( )` or quotes
+is rejected outright, so there is no way to chain an extra command onto an
+allowed one. `run` is the one verb whose argument is shell: it is handed to
+`bash -c` only inside `sandbox_exec`, with no TCP, writes only in the project's
+workdir, and caps on time, CPU, memory and output.
 
 Your normal key (a separate line in `authorized_keys`) is unaffected.
 
 ## Known gaps (read these)
 
-1. **Jobs run as you.** *With `SANDBOX=1` this gap is closed for writes: see
-   [sandbox.md](sandbox.md) for what the sandbox does and does not cover
-   (permission changes, reads unless `SANDBOX_READ_ROOTS` is set, non-TCP
-   traffic). The rest of this item describes `SANDBOX=0`.* A PBS job has all of
-   your filesystem permissions. The denylist in `check_job_script.sh` is pattern matching. It catches honest
-   mistakes but can be dodged deliberately (`R=rm; $R -rf`, a helper script, Python's
-   `shutil.rmtree`). It also only scans the submitted script, not programs it
-   calls. **Read-only data is the real protection for inputs.** Anything that is
-   writable (the work directory) can be damaged by a job. `workdir_rm` makes
-   deletion inside `projects/<project>/workdir/` deliberate and contained, by
-   checking the real, resolved paths when the job runs (see projects.md), but
-   it also means a job *can* empty its project's workdir.
+1. **What the sandbox leaves open.** Jobs run as you, but inside
+   `sandbox_exec`, so they can't write outside their project's workdir, read
+   outside `SANDBOX_READ_ROOTS`/`STAGE_DIR`/`READ_ROOTS`, or reach TCP ports
+   other than the allowed ones ([sandbox.md](sandbox.md)). Still open:
+   - **the workdir itself:** a job can delete everything in its own project's
+     `workdir/`. Copy out, or protect with `protect_data.sh`, results that matter;
+   - **permission, ownership and timestamp changes** outside the workdir: Landlock
+     doesn't cover them. The denylist rejects `chmod`, `chown`, `setfacl` and
+     `chattr` in job scripts, but that is pattern matching and can be dodged.
+     None of them deletes data;
+   - **what the read roots expose:** everything under `SANDBOX_READ_ROOTS`, so
+     keep it to system and tool folders;
+   - **non-TCP traffic** (UDP, for example). DNS works, so a job can still make
+     some network requests.
 
-2. **A job could edit the gate itself.** *Closed by `SANDBOX=1`: a sandboxed job
-   cannot write `~/.ssh`, the config or the gate's files, and cannot open TCP
-   connections except to the allowed ports, so it cannot ssh to the login node to
-   get round the sandbox.* Without the sandbox: because jobs run as you, a job could in
-   principle rewrite `~/.ssh/authorized_keys` or `agent_gate.conf`. The denylist
-   rejects scripts that mention `.ssh`, `authorized_keys` or `agent_gate`, but
-   that is the same weak kind of check. Mitigations:
-   - review the audit log and `~/.agent_gate/submitted/` (exact copies of every
-     submitted script) during the trial period;
-   - keep `qsub` on "ask" in Claude Code so you approve each submission at first;
-   - **strongest:** run the agent under a **separate HPC account** (a service or
-     project user) that has read-only group access to your data. Then neither the
-     gate nor jobs can touch your files or your keys. Ask your HPC admins whether
-     this is possible.
-   - **container alternative:** if a separate account is not available, wrapping
-     job payloads in rootless Apptainer/Singularity (`--containall --no-home
-     --bind $WORKDIR:$WORKDIR --bind $INPUTS:$INPUTS:ro`) hides `~/.ssh`,
-     `~/.config/agent_gate`, and everything outside the explicitly bound paths
-     from compute jobs. This only protects you if the gate enforces it. If the
-     agent writes the job script itself, it can simply leave the wrapper out. To
-     make it binding, the gate would submit a fixed wrapper job that runs the
-     agent's payload inside the container. That's not implemented here.
+2. **Uploads aren't sandboxed.** rsync runs through `rrsync`, rooted at
+   `STAGE_DIR`, with `--delete` refused, but an upload can still overwrite any
+   writable file there, including `projects/<project>/data/`. That is why inputs
+   are made read-only with `protect_data.sh`, and why the agent uploads to new,
+   versioned folders.
 
 3. **Read-only can be undone by you.** `chmod -R u+w` restores write access. The
-   gate never runs `chmod`, and job scripts calling it are rejected, but see
-   gap 1.
+   gate never runs `chmod`, and job scripts calling it are rejected.
 
 4. **The local layer is advisory.** Claude Code permission rules and the hook can
    be misconfigured or bypassed, for example by running Claude Code in a "bypass
@@ -98,8 +86,9 @@ On the HPC:
 
 - `~/.agent_gate/gate.log`: one line per request: time, client IP, ALLOW/DENY/FAIL, the command, details.
 - `~/.agent_gate/ledger.tsv`: every submitted job: time, job ID, script SHA-256, path.
-- `~/.agent_gate/workdir_rm.log`: every `workdir_rm` deletion attempt: time, OK/FAIL, job ID, project, resolved path.
-- `~/.agent_gate/submitted/<jobid>.sh`: an exact copy of each script as it was submitted.
+- `~/.agent_gate/submitted/<jobid>.sh`: an exact copy of each script as it was submitted, and
+  `<jobid>.wrapper.sh`, the sandbox wrapper PBS actually ran.
+- `~/.agent_gate/scripts/<sha256>.sh`: the read-only copy each wrapper runs.
 
 Locally, Claude Code keeps its own transcript of every command it ran.
 

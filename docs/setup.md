@@ -105,14 +105,13 @@ This creates:
 
 | Path | Contents | Agent can write? |
 |---|---|---|
-| `~/.local/share/agent_gate/bin/` | `agent_gate.sh`, `check_job_script.sh` | no |
-| `~/.local/share/hportalc/bin/` | `workdir_rm`, which jobs call to delete inside their project's `workdir/` | no |
+| `~/.local/share/agent_gate/bin/` | `agent_gate.sh`, `check_job_script.sh`, `sandbox_exec` | no |
 | `~/.config/agent_gate/agent_gate.conf` | limits, paths, denylist | no |
 | `~/agent_jobs/` | `STAGE_DIR`: everything the agent can upload to (moves with `STAGE_DIR`, step 5) | yes (via rsync) |
 | `~/agent_jobs/projects/<project>/jobs/` | job scripts, one folder per project listed in `PROJECTS` | yes |
 | `~/agent_jobs/projects/<project>/logs/` | PBS stdout/stderr for that project (default output location) | yes |
-| `~/agent_jobs/projects/<project>/workdir/` | job outputs; the only place jobs can delete (with `workdir_rm`) | yes |
-| `~/.agent_gate/` | audit log, job ledger, `workdir_rm` log, copies of submitted scripts | no |
+| `~/agent_jobs/projects/<project>/workdir/` | job outputs; the only place jobs and `run` can write | yes |
+| `~/.agent_gate/` | audit log, job ledger, copies of submitted scripts and their sandbox wrappers | no |
 
 Check the "tools from a NON-login shell" section of the output. Forced commands
 run without your login profile, so `qsub` may not be on `PATH`. If anything shows
@@ -159,7 +158,7 @@ install the matching `rrsync` (a short Python 3 script from the rsync source) yo
    `RRSYNC_OPTS=(-no-del -munge)`.
 
 Re-running `install.sh` does not touch this file. It only replaces
-`agent_gate.sh`, `check_job_script.sh` and `workdir_rm`.
+`agent_gate.sh`, `check_job_script.sh` and `sandbox_exec`.
 
 If your rsync is older than 3.2.4, `rrsync` may be a Perl script under
 `/usr/share/doc/rsync/scripts/`. The old Perl version does not support `-no-del`
@@ -204,17 +203,19 @@ nano ~/.config/agent_gate/agent_gate.conf
   defaults are 48h, 24 cpus and 220G per job.
 - `READ_ROOTS`: add directories the agent should be able to `ls`/`tail`, such as
   the pipeline work directory. Leave out raw data directories unless needed.
-- `SANDBOX` (default 1): run every job, and every `run` command, so it can write
-  only inside its project's `workdir/` ([sandbox.md](sandbox.md)). It needs
-  Linux Landlock ABI 4+; `install.sh` reports the login node's value. Check a
-  compute node too, before relying on it: a node without it stops sandboxed jobs
-  at start-up. `SANDBOX_NET_PORTS` lists the TCP ports jobs may reach (default 80
-  and 443); `SANDBOX_READ_ROOTS` optionally limits reads as well.
-- `ENABLE_RUN` and `RUN_*` (needs `SANDBOX=1`): lets the agent run short shell
+- `SANDBOX_READ_ROOTS` (required): the folders jobs and `run` may read besides
+  `STAGE_DIR` and `READ_ROOTS`: system folders, the cluster's software tree, and
+  the tool folders and shell profile files in your home that jobs use. Every job
+  and `run` command is sandboxed ([sandbox.md](sandbox.md)): writes only inside
+  its project's `workdir/`, reads only these. The sandbox needs Linux Landlock
+  ABI 4+; `install.sh` reports the login node's value, and a compute node
+  without it stops jobs at start-up. `SANDBOX_NET_PORTS` lists the TCP ports
+  jobs may reach (default 80 and 443).
+- `ENABLE_RUN` and `RUN_*`: lets the agent run short shell
   commands on the login node (`ssh hportalc run PROJECT ...`), capped in time,
   CPU, memory and output. Set `ENABLE_RUN=0` if your site's policy rules out
   even that.
-- `DENY_PATTERNS` / `ALLOWED_PBS_OPTS` / `ALLOWED_RESOURCES` / `REQUIRE_NOUNSET`:
+- `DENY_PATTERNS` (permission changes only) / `ALLOWED_PBS_OPTS` / `ALLOWED_RESOURCES` / `REQUIRE_NOUNSET`:
   adjust if your pipeline needs additional PBS options, queues (`ALLOWED_QUEUES`),
   or resource keys.
 

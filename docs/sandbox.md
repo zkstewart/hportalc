@@ -1,14 +1,14 @@
 # The sandbox: jobs and `run` can write only inside their workdir
 
-With `SANDBOX=1` in `agent_gate.conf`, the gate starts every agent job, and every
-`run` command, under `sandbox_exec`. It uses the Linux kernel's
+The gate starts every agent job, and every `run` command, under `sandbox_exec`.
+It uses the Linux kernel's
 [Landlock](https://docs.kernel.org/userspace-api/landlock.html) feature to limit
-what the command, and everything it starts, can change on disk:
+what the command, and everything it starts, can change, read and connect to:
 
 | | Allowed | Refused |
 |---|---|---|
 | Create, write, truncate, rename, delete | inside `projects/<project>/workdir/`; a job's `$TMPDIR`/`$PBS_JOBFS`; `/dev` (for `/dev/null`); anything in `SANDBOX_JOB_WRITE_EXTRA` | everywhere else: inputs in `data/`, other projects, `jobs/` and `logs/`, your home, the gate's config, ledger and scripts |
-| Read and run programs | everywhere (default), or only `SANDBOX_READ_ROOTS` plus the project folder, if you set them | (with `SANDBOX_READ_ROOTS`) everything else |
+| Read and run programs | `SANDBOX_READ_ROOTS` (system folders, the cluster's software, your tool folders), `STAGE_DIR`, `READ_ROOTS`, the writable folders, and the stored job scripts | everything else: other scratch folders, the rest of your home, other users' data |
 | TCP | jobs: connections to `SANDBOX_NET_PORTS` (default 80 and 443, for downloads); `run`: none | every other port, including ssh (22) and the PBS server, so a job cannot reach the login node or submit jobs from outside the sandbox |
 | Signals (Landlock ABI 6+) | processes inside the sandbox | processes outside it |
 
@@ -18,18 +18,16 @@ empty. A refused write fails with `Permission denied`. The sandbox cannot be
 lifted from inside, and `sandbox_exec` sets `no_new_privs`, so setuid programs
 can't step outside it either.
 
-## What this changes
+## What this means for job scripts and uploads
 
-- **Job scripts may delete inside the workdir.** `rm -rf`, `rm -f` and `find -delete` are
-  allowed. The job-script denylist shrinks to `DENY_PATTERNS_SANDBOXED`:
-  `chmod`/`chown`/`setfacl`/`chattr` (Landlock doesn't cover permission changes),
-  and `ssh`/`scp`/`qsub` and friends (they would fail anyway, for lack of TCP).
-- **Helper scripts upload without content checks.** The local hook still
-  checks syntax, but uploads such as a pipeline repository's own scripts no
-  longer trip over their internal `rm -f`.
-- **`workdir_rm` is optional.** It still works, and logs to
-  `<workdir>/.workdir_rm.log` when run inside a sandboxed job.
-- **The `run` verb** (with `ENABLE_RUN=1`) runs a short shell command on the login
+- **Deleting inside the workdir is normal.** `rm -rf`, `rm -f` and `find -delete`
+  are allowed. The job-script denylist (`DENY_PATTERNS`) only rejects
+  `chmod`/`chown`/`setfacl`/`chattr`, because Landlock doesn't cover permission
+  changes. `ssh` and `qsub` need no ban: with no TCP to their ports, they fail.
+- **Only job scripts are checked before upload.** The local hook checks `.sh`
+  files bound for `projects/<project>/jobs/` (and any `agent_*.sh`). Other files,
+  such as a pipeline repository's own scripts, upload as they are.
+- **The `run` verb** (`ENABLE_RUN=1`, the default) runs a short shell command on the login
   node: `ssh hportalc run PROJECT 'zcat x.paf.gz | head'`. It starts in
   `projects/PROJECT/workdir/`, may write only there, has no TCP, runs at nice 19,
   and is capped by `RUN_TIMEOUT_SECONDS`, `RUN_CPU_SECONDS` (per process),
@@ -71,9 +69,9 @@ fail. Add a folder to `SANDBOX_JOB_WRITE_EXTRA` only if you must.
 - **Permission, ownership, timestamp and extended-attribute changes** outside the
   workdir (`chmod`, `touch -d`, `setfacl`). Landlock doesn't restrict those. The
   denylist catches the obvious commands, and none of them deletes data.
-- **Reads**, unless you set `SANDBOX_READ_ROOTS`. Without it a job can read
-  anything your account can, which matters if the account can see data the agent
-  must not.
+- **Whatever the read roots contain.** Keep `SANDBOX_READ_ROOTS` to system and
+  tool folders. A tool that fails with `Permission denied` on a read usually
+  needs its folder added there.
 - **UDP and other non-TCP traffic.** Landlock limits TCP only. DNS still works.
 - **Everything inside the workdir.** A job can wipe its own project's workdir.
   Copy out, or protect with `protect_data.sh`, results that matter.

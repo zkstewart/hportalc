@@ -1,7 +1,7 @@
 #!/bin/bash
 # check_job_script.sh -- validate a PBS job script against the agent job policy.
 #
-# Usage: check_job_script.sh --config FILE [--content-only] SCRIPT
+# Usage: check_job_script.sh --config FILE SCRIPT
 #
 # Prints one "REJECT: ..." line per problem and exits 1, or prints a one-line
 # "OK: ..." summary and exits 0. Exit 2 means a usage/configuration error.
@@ -10,27 +10,20 @@
 #   * on the HPC, by agent_gate.sh before every qsub (the enforcing check);
 #   * on the local PC, by the Claude Code hook before upload (an early warning).
 #
-# With --content-only, skips #PBS header/resource/nounset checks and validates
-# only line endings, bash syntax, and content denylist patterns (useful for
-# non-PBS helper .sh scripts uploaded alongside jobs).
-#
-# With SANDBOX=1 in the config, jobs run under sandbox_exec, which stops every
-# write outside the project's workdir. Then job scripts are checked against the
-# short DENY_PATTERNS_SANDBOXED list instead of DENY_PATTERNS, and helper
-# scripts (--content-only) get only the line-ending and syntax checks.
+# Jobs run under sandbox_exec, which stops every write outside the project's
+# workdir, so this checks what the sandbox can't: resources and PBS options,
+# `set -u`, syntax, and the short DENY_PATTERNS list (permission changes).
 #
 # The policy (limits, denylist) lives in agent_gate.conf; see config/agent_gate.conf.example.
 
 set -uo pipefail
 
-usage() { echo "usage: $(basename "$0") --config FILE [--content-only] SCRIPT" >&2; exit 2; }
+usage() { echo "usage: $(basename "$0") --config FILE SCRIPT" >&2; exit 2; }
 
 CONF=""
-CONTENT_ONLY=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --config) [[ $# -ge 2 ]] || usage; CONF="$2"; shift 2 ;;
-        --content-only) CONTENT_ONLY=1; shift ;;
         -h|--help) usage ;;
         -*) usage ;;
         *) break ;;
@@ -49,18 +42,6 @@ source "$CONF"
 STAGE_DIR="${STAGE_DIR%/}"
 
 declare -p DENY_PATTERNS >/dev/null 2>&1 || DENY_PATTERNS=()
-declare -p DENY_PATTERNS_SANDBOXED >/dev/null 2>&1 || DENY_PATTERNS_SANDBOXED=()
-SANDBOX="${SANDBOX:-0}"
-[[ "$SANDBOX" == 1 ]] || SANDBOX=0
-if (( SANDBOX )); then
-    if (( CONTENT_ONLY )); then
-        ACTIVE_PATTERNS=()                  # helpers: nothing they do can reach outside the workdir
-    else
-        ACTIVE_PATTERNS=(${DENY_PATTERNS_SANDBOXED[@]+"${DENY_PATTERNS_SANDBOXED[@]}"})
-    fi
-else
-    ACTIVE_PATTERNS=(${DENY_PATTERNS[@]+"${DENY_PATTERNS[@]}"})
-fi
 declare -p ALLOWED_W_DIRECTIVES >/dev/null 2>&1 || ALLOWED_W_DIRECTIVES=(depend)
 declare -p ALLOWED_PBS_OPTS >/dev/null 2>&1 || ALLOWED_PBS_OPTS=(N l P j o e W J)
 declare -p ALLOWED_QUEUES >/dev/null 2>&1 || ALLOWED_QUEUES=()
@@ -72,7 +53,6 @@ CHECK_BASH_SYNTAX="${CHECK_BASH_SYNTAX:-1}"
 
 problems=()
 reject() { problems+=("$1"); }
-delete_hint=0
 
 in_array() {
     local needle="$1"; shift
@@ -258,140 +238,138 @@ check_w_directive() {   # validate comma-separated attr=val list in #PBS -W
     done
 }
 
-if (( ! CONTENT_ONLY )); then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%$'\r'}"
-        [[ "$line" =~ ^[[:space:]]*#PBS([[:space:]]|$) ]] || continue
-        body="${line#*#PBS}"
-        if [[ "$body" =~ [\"\'\`\\] || "$body" == *'$('* ]]; then
-            reject "quotes, backticks, backslashes, and command substitutions are not allowed in #PBS directives: $line"
-            continue
+while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*#PBS([[:space:]]|$) ]] || continue
+    body="${line#*#PBS}"
+    if [[ "$body" =~ [\"\'\`\\] || "$body" == *'$('* ]]; then
+        reject "quotes, backticks, backslashes, and command substitutions are not allowed in #PBS directives: $line"
+        continue
+    fi
+    read -r -a toks <<< "$body"
+    i=0
+    while (( i < ${#toks[@]} )); do
+        t="${toks[i]}"
+        if [[ "$t" =~ ^-([A-Za-z])(.*)$ ]]; then
+            opt="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
+        else
+            reject "unexpected token '$t' in directive: $line"
+            i=$((i + 1)); continue
         fi
-        read -r -a toks <<< "$body"
-        i=0
-        while (( i < ${#toks[@]} )); do
-            t="${toks[i]}"
-            if [[ "$t" =~ ^-([A-Za-z])(.*)$ ]]; then
-                opt="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
-            else
-                reject "unexpected token '$t' in directive: $line"
-                i=$((i + 1)); continue
-            fi
 
-            # Reject disallowed options early with helpful messages (and reject bundled flags).
-            case "$opt" in
-                I|X)
-                    reject "interactive jobs (-$opt) cannot be submitted through the gate"
-                    i=$((i + 1)); continue ;;
-                h)
-                    reject "held jobs (-h) are not allowed; use -W depend=afterok:JOBID to sequence jobs"
-                    i=$((i + 1)); continue ;;
-                z)
-                    reject "-z suppresses the job ID, which the gate needs for its ledger"
-                    i=$((i + 1)); continue ;;
-                S)
-                    reject "custom job shell (-S) is not allowed"
-                    # Skip its value too (e.g. '#PBS -S /usr/bin/python3'), so it isn't reported a second time.
-                    if [[ -z "$val" && "${toks[i+1]:-}" != -* ]]; then i=$((i + 1)); fi
-                    i=$((i + 1)); continue ;;
-                q)
-                    if [[ -z "$val" ]]; then i=$((i + 1)); val="${toks[i]:-}"; fi
-                    if (( ${#ALLOWED_QUEUES[@]} > 0 )) && in_array "$val" "${ALLOWED_QUEUES[@]}"; then
-                        i=$((i + 1)); continue
-                    fi
-                    reject "queue selection (-q '$val') is not allowed"
-                    i=$((i + 1)); continue ;;
-            esac
-
-            if ! in_array "$opt" ${ALLOWED_PBS_OPTS[@]+"${ALLOWED_PBS_OPTS[@]}"}; then
-                reject "#PBS -$opt is not allowed (allowed: ${ALLOWED_PBS_OPTS[*]})"
-                # Skip its value too (e.g. '#PBS -m abe'), so it isn't reported a second time.
+        # Reject disallowed options early with helpful messages (and reject bundled flags).
+        case "$opt" in
+            I|X)
+                reject "interactive jobs (-$opt) cannot be submitted through the gate"
+                i=$((i + 1)); continue ;;
+            h)
+                reject "held jobs (-h) are not allowed; use -W depend=afterok:JOBID to sequence jobs"
+                i=$((i + 1)); continue ;;
+            z)
+                reject "-z suppresses the job ID, which the gate needs for its ledger"
+                i=$((i + 1)); continue ;;
+            S)
+                reject "custom job shell (-S) is not allowed"
+                # Skip its value too (e.g. '#PBS -S /usr/bin/python3'), so it isn't reported a second time.
                 if [[ -z "$val" && "${toks[i+1]:-}" != -* ]]; then i=$((i + 1)); fi
-                i=$((i + 1)); continue
-            fi
+                i=$((i + 1)); continue ;;
+            q)
+                if [[ -z "$val" ]]; then i=$((i + 1)); val="${toks[i]:-}"; fi
+                if (( ${#ALLOWED_QUEUES[@]} > 0 )) && in_array "$val" "${ALLOWED_QUEUES[@]}"; then
+                    i=$((i + 1)); continue
+                fi
+                reject "queue selection (-q '$val') is not allowed"
+                i=$((i + 1)); continue ;;
+        esac
 
-            # All allowlisted options take a value.
-            if [[ -z "$val" ]]; then
-                i=$((i + 1)); val="${toks[i]:-}"
-            fi
-
-            case "$opt" in
-                N)
-                    if [[ -n "$job_name" ]]; then
-                        reject "duplicate #PBS -N directive ('$val')"
-                    else
-                        job_name="$val"
-                    fi ;;
-                l)
-                    parse_resource_list "$val" ;;
-                J)
-                    if (( has_array )); then
-                        reject "duplicate #PBS -J directive ('$val')"
-                    else
-                        has_array=1
-                        if [[ "$val" =~ ^([0-9]+)-([0-9]+)(:([0-9]+))?$ ]]; then
-                            s=$((10#${BASH_REMATCH[1]}))
-                            e=$((10#${BASH_REMATCH[2]}))
-                            st=$((10#${BASH_REMATCH[4]:-1}))
-                            if (( st > 0 && e >= s )); then
-                                array_n=$(( (e - s) / st + 1 ))
-                            else
-                                reject "bad array range '$val'"
-                            fi
-                        else
-                            reject "unparseable array range '$val'"
-                        fi
-                    fi ;;
-                W)
-                    check_w_directive "$val" ;;
-                o|e)
-                    check_output_path "-$opt" "$val" ;;
-                P)
-                    [[ "$val" =~ ^[A-Za-z0-9_.-]+$ ]] || reject "invalid project code in #PBS -P '$val'" ;;
-                j)
-                    [[ "$val" =~ ^(oe|eo|n)$ ]] || reject "invalid #PBS -j value '$val' (expected oe, eo, or n)" ;;
-            esac
-            i=$((i + 1))
-        done
-    done < "$SCRIPT"
-
-    # -----------------------------------------------------------------------
-    # Policy checks
-    # -----------------------------------------------------------------------
-    if [[ -z "$job_name" ]]; then
-        reject "missing '#PBS -N ${JOB_NAME_PREFIX}<name>'"
-    elif [[ "$job_name" != "$JOB_NAME_PREFIX"* ]]; then
-        reject "job name '$job_name' must start with '$JOB_NAME_PREFIX'"
-    elif ! [[ "$job_name" =~ ^[A-Za-z][A-Za-z0-9_.-]{0,62}$ ]]; then
-        reject "job name '$job_name' must be <=63 chars of [A-Za-z0-9_.-], starting with a letter"
-    fi
-
-    if [[ -z "$walltime_s" ]]; then
-        reject "missing '#PBS -l walltime=HH:MM:SS' (explicit walltime is required)"
-    elif (( walltime_s > MAX_WALLTIME_HOURS * 3600 )); then
-        wt_fmt="$(awk -v s="$walltime_s" 'BEGIN{printf "%.2f", s/3600}' | sed 's/\.00$//; s/\(\.[0-9]\)0$/\1/')"
-        reject "walltime ${wt_fmt}h exceeds limit of ${MAX_WALLTIME_HOURS}h"
-    fi
-
-    if [[ -z "$ncpus" ]]; then
-        reject "missing ncpus (e.g. '#PBS -l ncpus=4')"
-    elif (( ncpus > MAX_NCPUS )); then
-        reject "ncpus=$ncpus exceeds limit of $MAX_NCPUS"
-    fi
-
-    if [[ -z "$mem_kb" ]]; then
-        reject "missing mem (e.g. '#PBS -l mem=8G')"
-    elif (( mem_kb > MAX_MEM_GB * 1024 * 1024 )); then
-        mem_fmt="$(awk -v k="$mem_kb" 'BEGIN{printf "%.1f", k/1048576}' | sed 's/\.0$//')"
-        reject "mem ${mem_fmt}G exceeds limit of ${MAX_MEM_GB}G"
-    fi
-
-    if (( has_array )); then
-        if (( MAX_ARRAY_SUBJOBS == 0 )); then
-            reject "array jobs (#PBS -J) are not allowed"
-        elif (( array_n > MAX_ARRAY_SUBJOBS )); then
-            reject "array of $array_n subjobs exceeds limit of $MAX_ARRAY_SUBJOBS"
+        if ! in_array "$opt" ${ALLOWED_PBS_OPTS[@]+"${ALLOWED_PBS_OPTS[@]}"}; then
+            reject "#PBS -$opt is not allowed (allowed: ${ALLOWED_PBS_OPTS[*]})"
+            # Skip its value too (e.g. '#PBS -m abe'), so it isn't reported a second time.
+            if [[ -z "$val" && "${toks[i+1]:-}" != -* ]]; then i=$((i + 1)); fi
+            i=$((i + 1)); continue
         fi
+
+        # All allowlisted options take a value.
+        if [[ -z "$val" ]]; then
+            i=$((i + 1)); val="${toks[i]:-}"
+        fi
+
+        case "$opt" in
+            N)
+                if [[ -n "$job_name" ]]; then
+                    reject "duplicate #PBS -N directive ('$val')"
+                else
+                    job_name="$val"
+                fi ;;
+            l)
+                parse_resource_list "$val" ;;
+            J)
+                if (( has_array )); then
+                    reject "duplicate #PBS -J directive ('$val')"
+                else
+                    has_array=1
+                    if [[ "$val" =~ ^([0-9]+)-([0-9]+)(:([0-9]+))?$ ]]; then
+                        s=$((10#${BASH_REMATCH[1]}))
+                        e=$((10#${BASH_REMATCH[2]}))
+                        st=$((10#${BASH_REMATCH[4]:-1}))
+                        if (( st > 0 && e >= s )); then
+                            array_n=$(( (e - s) / st + 1 ))
+                        else
+                            reject "bad array range '$val'"
+                        fi
+                    else
+                        reject "unparseable array range '$val'"
+                    fi
+                fi ;;
+            W)
+                check_w_directive "$val" ;;
+            o|e)
+                check_output_path "-$opt" "$val" ;;
+            P)
+                [[ "$val" =~ ^[A-Za-z0-9_.-]+$ ]] || reject "invalid project code in #PBS -P '$val'" ;;
+            j)
+                [[ "$val" =~ ^(oe|eo|n)$ ]] || reject "invalid #PBS -j value '$val' (expected oe, eo, or n)" ;;
+        esac
+        i=$((i + 1))
+    done
+done < "$SCRIPT"
+
+# -----------------------------------------------------------------------
+# Policy checks
+# -----------------------------------------------------------------------
+if [[ -z "$job_name" ]]; then
+    reject "missing '#PBS -N ${JOB_NAME_PREFIX}<name>'"
+elif [[ "$job_name" != "$JOB_NAME_PREFIX"* ]]; then
+    reject "job name '$job_name' must start with '$JOB_NAME_PREFIX'"
+elif ! [[ "$job_name" =~ ^[A-Za-z][A-Za-z0-9_.-]{0,62}$ ]]; then
+    reject "job name '$job_name' must be <=63 chars of [A-Za-z0-9_.-], starting with a letter"
+fi
+
+if [[ -z "$walltime_s" ]]; then
+    reject "missing '#PBS -l walltime=HH:MM:SS' (explicit walltime is required)"
+elif (( walltime_s > MAX_WALLTIME_HOURS * 3600 )); then
+    wt_fmt="$(awk -v s="$walltime_s" 'BEGIN{printf "%.2f", s/3600}' | sed 's/\.00$//; s/\(\.[0-9]\)0$/\1/')"
+    reject "walltime ${wt_fmt}h exceeds limit of ${MAX_WALLTIME_HOURS}h"
+fi
+
+if [[ -z "$ncpus" ]]; then
+    reject "missing ncpus (e.g. '#PBS -l ncpus=4')"
+elif (( ncpus > MAX_NCPUS )); then
+    reject "ncpus=$ncpus exceeds limit of $MAX_NCPUS"
+fi
+
+if [[ -z "$mem_kb" ]]; then
+    reject "missing mem (e.g. '#PBS -l mem=8G')"
+elif (( mem_kb > MAX_MEM_GB * 1024 * 1024 )); then
+    mem_fmt="$(awk -v k="$mem_kb" 'BEGIN{printf "%.1f", k/1048576}' | sed 's/\.0$//')"
+    reject "mem ${mem_fmt}G exceeds limit of ${MAX_MEM_GB}G"
+fi
+
+if (( has_array )); then
+    if (( MAX_ARRAY_SUBJOBS == 0 )); then
+        reject "array jobs (#PBS -J) are not allowed"
+    elif (( array_n > MAX_ARRAY_SUBJOBS )); then
+        reject "array of $array_n subjobs exceeds limit of $MAX_ARRAY_SUBJOBS"
     fi
 fi
 
@@ -412,10 +390,9 @@ check_logical_line() {
     if [[ "$text" =~ $nounset_re ]]; then
         has_nounset=1
     fi
-    for pat in ${ACTIVE_PATTERNS[@]+"${ACTIVE_PATTERNS[@]}"}; do
+    for pat in ${DENY_PATTERNS[@]+"${DENY_PATTERNS[@]}"}; do
         if [[ "$text" =~ $pat ]]; then
             reject "line $lno matches denied pattern /$pat/: ${text#"${text%%[![:space:]]*}"}"
-            (( ! SANDBOX )) && [[ "$pat" =~ (^|[^[:alnum:]_])(rm|unlink|shred|truncate|delete)([^[:alnum:]_]|$) ]] && delete_hint=1
         fi
     done
 }
@@ -445,29 +422,19 @@ if [[ -n "$logical" ]]; then
     check_logical_line "$start_lineno" "$logical"
 fi
 
-if (( ! CONTENT_ONLY && REQUIRE_NOUNSET && ! has_nounset )); then
+if (( REQUIRE_NOUNSET && ! has_nounset )); then
     reject "missing 'set -u' (or 'set -euo pipefail'); required to guard against unset variables"
 fi
 
 # ---------------------------------------------------------------------------
 if (( ${#problems[@]} > 0 )); then
     for p in "${problems[@]}"; do echo "REJECT: $p"; done
-    if (( delete_hint )); then
-        echo "HINT: to delete files or folders inside your project's workdir, use"
-        echo "      \$HOME/.local/share/hportalc/bin/workdir_rm PATH... (see docs/projects.md)"
-    fi
     exit 1
 fi
 
-if (( CONTENT_ONLY )); then
-    if (( SANDBOX )); then echo "OK: content-only checks passed (sandboxed: syntax only)"; else echo "OK: content-only checks passed"; fi
-    exit 0
-fi
-
-printf 'OK: name=%s ncpus=%s mem=%sG walltime=%sh%s%s\n' \
+printf 'OK: name=%s ncpus=%s mem=%sG walltime=%sh%s\n' \
     "$job_name" "$ncpus" \
     "$(awk -v k="$mem_kb" 'BEGIN{printf "%.1f", k/1048576}')" \
     "$(awk -v s="$walltime_s" 'BEGIN{printf "%.2f", s/3600}')" \
-    "$( (( has_array )) && echo " array=$array_n" )" \
-    "$( (( SANDBOX )) && echo " sandboxed" )"
+    "$( (( has_array )) && echo " array=$array_n" )"
 exit 0

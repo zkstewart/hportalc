@@ -10,12 +10,12 @@ Runs before every Bash command Claude Code wants to execute. It:
      (no ssh options, no user@ override; no rsync -e/--rsh/--rsync-path/-M/-L/-K
      or RSYNC_RSH/RSYNC_CONNECT_PROG env vars).
   3. Blocks scp/sftp/sshfs/mosh/autossh (use rsync; the gate only accepts rsync).
-  4. Before an rsync upload to the alias, runs check_job_script.sh on every local
-     *.sh being uploaded (full PBS checks for projects/<project>/jobs/ and
-     agent_*.sh, content-only
-     checks for non-PBS helper scripts uploaded elsewhere), using the same
-     agent_gate.conf as the HPC, so policy problems surface before anything
-     leaves the PC.
+  4. Before an rsync upload to the alias, runs check_job_script.sh on every job
+     script being uploaded (any *.sh landing in projects/<project>/jobs/, and any
+     agent_*.sh), using the same agent_gate.conf as the HPC, so policy problems
+     surface before anything leaves the PC. Other files, helper scripts
+     included, are not checked: jobs run sandboxed, so what they call can't
+     write outside the project's workdir.
 
 This is a convenience and a second layer. The real enforcement is agent_gate.sh
 on the HPC, which runs no matter what happens locally.
@@ -296,11 +296,11 @@ def expand_local_sources(sources, cwd):
 
 
 def is_jobs_remote_path(remote_path):
-    """Return True if remote_path lands under projects/<project>/jobs/ (or legacy jobs/)."""
+    """Return True if remote_path lands under projects/<project>/jobs/."""
     norm = posixpath.normpath(remote_path).lstrip("/")
     if norm == ".":
         return False
-    return re.match(r"^(projects/[^/]+/)?jobs(/|$)", norm) is not None
+    return re.match(r"^projects/[^/]+/jobs(/|$)", norm) is not None
 
 
 def check_rsync(args, cfg, cwd):
@@ -326,15 +326,12 @@ def check_rsync(args, cfg, cwd):
     dest_path = dest.split(":", 1)[1].lstrip("/")
     job_prefix = cfg.get("job_name_prefix", "agent_")
 
-    full_scripts = []
-    helper_scripts = []
+    job_scripts = []
     for p, contents_only in expand_local_sources(positional[:-1], cwd):
         if p.is_file() and p.suffix == ".sh":
             remote_path = (dest_path + p.name) if (not dest_path or dest_path.endswith("/")) else dest_path
             if is_jobs_remote_path(remote_path) or p.name.startswith(job_prefix):
-                full_scripts.append(p)
-            else:
-                helper_scripts.append(p)
+                job_scripts.append(p)
         elif p.is_dir():
             for c in sorted(p.rglob("*.sh")):
                 rel = c.relative_to(p).as_posix()
@@ -342,15 +339,12 @@ def check_rsync(args, cfg, cwd):
                     rel = f"{p.name}/{rel}"
                 remote_path = posixpath.join(dest_path, rel) if dest_path else rel
                 if is_jobs_remote_path(remote_path) or c.name.startswith(job_prefix):
-                    full_scripts.append(c)
-                else:
-                    helper_scripts.append(c)
+                    job_scripts.append(c)
 
-    run_checker(full_scripts, cfg, content_only=False)
-    run_checker(helper_scripts, cfg, content_only=True)
+    run_checker(job_scripts, cfg)
 
 
-def run_checker(scripts, cfg, content_only=False):
+def run_checker(scripts, cfg):
     if not scripts:
         return
     conf = os.path.expanduser(cfg["gate_conf"])
@@ -361,8 +355,6 @@ def run_checker(scripts, cfg, content_only=False):
         block(f"cannot pre-check job scripts: checker {checker} not found or not executable "
               "(fix 'checker' in hpc_guard.json, or remove it to use this repo's copy)")
     cmd_base = [checker, "--config", conf]
-    if content_only:
-        cmd_base.append("--content-only")
     failures = []
     for s in scripts:
         try:
@@ -372,7 +364,7 @@ def run_checker(scripts, cfg, content_only=False):
         if r.returncode != 0:
             failures.append(f"{s}:\n{r.stdout.strip() or r.stderr.strip()}")
     if failures:
-        kind = "helper script(s)" if content_only else "job script(s)"
+        kind = "job script(s)"
         block(f"{kind} fail the HPC policy; fix before uploading:\n" + "\n".join(failures))
 
 

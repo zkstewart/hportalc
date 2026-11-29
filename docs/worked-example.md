@@ -103,7 +103,7 @@ What happens at each step:
 - **Upload:** the local hook validates the script before it leaves the PC. On
   the HPC, `rrsync` only lets it land under `agent_work/`.
 - **Check:** runs the same validation `qsub` will run: resource caps, the
-  `agent_` prefix, `set -u`, the denylist, and so on. It's optional, but it
+  `agent_` prefix, `set -u`, no `chmod`, and so on. It's optional, but it
   gives a clear list of problems without submitting anything.
 - **Submit:** the gate checks that `sampleA` is a listed project with fewer than
   `MAX_ACTIVE_JOBS_PER_PROJECT` jobs running. Then it snapshots the script,
@@ -218,11 +218,10 @@ ssh hportalc qsub -W depend=afterok:1234.pbsserver projects/sampleA/jobs/agent_s
 
 ## Where this can still go wrong
 
-- **Job scripts run as you.** They can write anywhere you can. The denylist only
-  catches obvious mistakes (see [threat-model.md](threat-model.md), gap 1).
-  Read-only permissions are what actually protect `reads/` and `assembly/`. A
-  job that writes into a read-only directory fails with "Permission denied";
-  that's why job 2 uses `--fai-idx`.
-- **Writable outputs aren't protected.** Jobs can overwrite them, and delete
-  them with `workdir_rm`. If `coverage_v1/` becomes something you rely on, copy
-  it out or run `protect_data.sh` on it.
+- **Jobs can write only inside the workdir.** The sandbox refuses every write
+  elsewhere, including next to an input: that's why job 2 uses `--fai-idx`
+  ([sandbox.md](sandbox.md)). Uploads aren't sandboxed, so read-only
+  permissions are still what protects `data/` from an upload that reuses a name.
+- **The workdir itself isn't protected.** Jobs can overwrite or delete anything
+  in it. If `coverage_v1/` becomes something you rely on, copy it out or run
+  `protect_data.sh` on it.

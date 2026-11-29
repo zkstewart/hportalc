@@ -2,8 +2,8 @@
 # install.sh -- install the agent gate into your HPC account (run this ON the HPC, as yourself).
 #
 # What it does (nothing else):
-#   * copies agent_gate.sh, check_job_script.sh and sandbox_exec to ~/.local/share/agent_gate/bin/ and workdir_rm to
-#     ~/.local/share/hportalc/bin/ (old copies kept as *.~N~ backups)
+#   * copies agent_gate.sh, check_job_script.sh and sandbox_exec to ~/.local/share/agent_gate/bin/
+#     (old copies kept as *.~N~ backups)
 #   * creates ~/.config/agent_gate/agent_gate.conf from the example, ONLY if it does not exist
 #   * creates the staging dir (~/agent_jobs, with projects/<name>/{jobs,logs,workdir} for each
 #     project in PROJECTS) and state dir (~/.agent_gate)
@@ -41,11 +41,6 @@ run chmod 700 "$CONF_DIR"
 for f in agent_gate.sh check_job_script.sh sandbox_exec; do
     run install -m 700 --backup=numbered "$REPO/hpc/bin/$f" "$BIN_DST/$f"
 done
-# Jobs call workdir_rm, and job scripts may not mention "agent_gate" (denylist),
-# so it lives in its own folder.
-HELPER_DST="$HOME/.local/share/hportalc/bin"
-run mkdir -p "$HELPER_DST"
-run install -m 700 --backup=numbered "$REPO/hpc/bin/workdir_rm" "$HELPER_DST/workdir_rm"
 
 if [[ -e "$CONF" ]]; then
     echo "Config exists, leaving it alone: $CONF"
@@ -105,7 +100,7 @@ if [[ -x "$SB_PY" ]]; then
     if (( abi >= ${SANDBOX_MIN_ABI:-4} )); then
         echo "  ok       Landlock ABI $abi (need >= ${SANDBOX_MIN_ABI:-4})"
     else
-        echo "  MISSING  Landlock ABI is ${abi:-0}, need >= ${SANDBOX_MIN_ABI:-4}: with SANDBOX=1, 'run' will refuse here."
+        echo "  MISSING  Landlock ABI is ${abi:-0}, need >= ${SANDBOX_MIN_ABI:-4}: 'run' will refuse here, and jobs on nodes like this one will stop."
     fi
     echo "  Compute nodes may differ: check there with a job running '$SB_PY -I ~/.local/share/agent_gate/bin/sandbox_exec --abi'."
 else

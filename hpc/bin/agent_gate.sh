@@ -10,9 +10,10 @@
 # into words (it never passes it to a shell), checks it against an allowlist and
 # either runs one specific program or refuses.
 #
-# With SANDBOX=1 in the config, every job and every `run` command is started
-# under sandbox_exec (Linux Landlock), so it can write only inside its project's
-# workdir/. See docs/sandbox.md.
+# Every job and every `run` command is started under sandbox_exec (Linux
+# Landlock): it can write only inside its project's workdir/, read only the
+# configured folders, and open TCP connections only to the allowed ports.
+# See docs/sandbox.md.
 #
 # Run `ssh hportalc help` to see the allowed commands.
 
@@ -38,14 +39,16 @@ declare -p RRSYNC_OPTS >/dev/null 2>&1 || RRSYNC_OPTS=(-no-del -munge)
 declare -p READ_ROOTS >/dev/null 2>&1 || READ_ROOTS=()
 declare -p PROJECTS >/dev/null 2>&1 || PROJECTS=()
 : "${MAX_ACTIVE_JOBS_PER_PROJECT:=5}"
-: "${SANDBOX:=0}" "${SANDBOX_PYTHON:=/usr/bin/python3}" "${SANDBOX_MIN_ABI:=4}"
-: "${ENABLE_RUN:=0}" "${RUN_TIMEOUT_SECONDS:=120}" "${RUN_CPU_SECONDS:=60}" "${RUN_MEM_GB:=4}"
+: "${SANDBOX_PYTHON:=/usr/bin/python3}" "${SANDBOX_MIN_ABI:=4}"
+: "${ENABLE_RUN:=1}" "${RUN_TIMEOUT_SECONDS:=120}" "${RUN_CPU_SECONDS:=60}" "${RUN_MEM_GB:=4}"
 : "${RUN_MAX_OUTPUT_BYTES:=1048576}" "${RUN_LOGIN_SHELL:=1}"
 declare -p SANDBOX_NET_PORTS >/dev/null 2>&1 || SANDBOX_NET_PORTS=()
 declare -p SANDBOX_JOB_WRITE_EXTRA >/dev/null 2>&1 || SANDBOX_JOB_WRITE_EXTRA=()
 declare -p SANDBOX_READ_ROOTS >/dev/null 2>&1 || SANDBOX_READ_ROOTS=()
-[[ "$SANDBOX" == [01] && "$ENABLE_RUN" == [01] && "$RUN_LOGIN_SHELL" == [01] ]] \
-    || die_config "SANDBOX, ENABLE_RUN and RUN_LOGIN_SHELL must be 0 or 1"
+[[ "$ENABLE_RUN" == [01] && "$RUN_LOGIN_SHELL" == [01] ]] \
+    || die_config "ENABLE_RUN and RUN_LOGIN_SHELL must be 0 or 1"
+(( ${#SANDBOX_READ_ROOTS[@]} )) \
+    || die_config "SANDBOX_READ_ROOTS is empty: list the system and tool folders jobs and run may read (see agent_gate.conf.example)"
 for v in SANDBOX_MIN_ABI RUN_TIMEOUT_SECONDS RUN_CPU_SECONDS RUN_MEM_GB RUN_MAX_OUTPUT_BYTES; do
     [[ "${!v}" =~ ^[0-9]+$ ]] || die_config "$v must be a whole number"
     printf -v "$v" '%d' "$((10#${!v}))"
@@ -68,7 +71,6 @@ STATE_DIR="$(readlink -m -- "$STATE_DIR")" || die_config "cannot resolve STATE_D
 HOME_REAL="$(readlink -m -- "$HOME")"
 CONF_REAL="$(readlink -m -- "$CONF")"
 SSH_REAL="$(readlink -m -- "$HOME/.ssh")"
-HELPER_REAL="$(readlink -m -- "$HOME/.local/share/hportalc")"
 
 is_under() { [[ "$1" == "$2" || "$1" == "${2%/}"/* ]]; }   # ${2%/}: so that "/" works
 
@@ -85,7 +87,6 @@ done
 ! is_under "$STATE_DIR" "$STAGE_DIR"   || die_config "STATE_DIR must not be inside STAGE_DIR"
 ! is_under "$CONF_REAL" "$STAGE_DIR"   || die_config "agent_gate.conf must not be inside STAGE_DIR"
 ! is_under "$SELF_DIR" "$STAGE_DIR"    || die_config "gate binaries must not be inside STAGE_DIR"
-! is_under "$HELPER_REAL" "$STAGE_DIR" || die_config "hportalc helper binaries must not be inside STAGE_DIR"
 ! is_under "$SSH_REAL" "$STAGE_DIR"    || die_config "~/.ssh must not be inside STAGE_DIR"
 
 PROJECTS_DIR="$STAGE_DIR/projects"
@@ -234,14 +235,11 @@ sandbox_cmd() {
         SB+=(--cpu-seconds "$RUN_CPU_SECONDS" --mem-bytes "$(( RUN_MEM_GB * 1024 * 1024 * 1024 ))")
     fi
     SB+=(--cache-dir "$wd/.cache")
-    if (( ${#SANDBOX_READ_ROOTS[@]} )); then
-        # The project folder (data/, jobs/), and the gate's own files that jobs read
-        # (config, ledger for workdir_rm, the stored job script), stay readable.
-        for d in "${SANDBOX_READ_ROOTS[@]}" "$PROJECTS_DIR/$project" "$SELF_DIR" "$HELPER_REAL" \
-                 "$(dirname "$CONF_REAL")" "$STATE_DIR"; do
-            [[ -e "$d" ]] && SB+=(--read "$d")
-        done
-    fi
+    # Readable: the configured system/tool folders, what ls/cat may already show
+    # (STAGE_DIR and READ_ROOTS), and the stored job scripts. Nothing else.
+    for d in "${SANDBOX_READ_ROOTS[@]}" "$STAGE_DIR" ${READ_ROOTS[@]+"${READ_ROOTS[@]}"} "$STATE_DIR/scripts"; do
+        [[ -e "$d" ]] && SB+=(--read "$d")
+    done
 }
 
 # Store a job script where nothing the agent or a job runs can change it, and
@@ -295,7 +293,7 @@ fi
 # allows writes only in the project's workdir and no TCP, under CPU, memory,
 # wall-clock and output caps.
 if [[ "$VERB" == run ]]; then
-    (( SANDBOX && ENABLE_RUN )) || deny "run is disabled (needs SANDBOX=1 and ENABLE_RUN=1 in agent_gate.conf)"
+    (( ENABLE_RUN )) || deny "run is disabled (ENABLE_RUN=0 in agent_gate.conf)"
     project="${ARGS[0]:-}"
     [[ "$project" =~ $PROJECT_NAME_RE ]] || deny "usage: run PROJECT COMMAND..."
     in_list "$project" ${PROJECTS[@]+"${PROJECTS[@]}"} \
@@ -356,12 +354,12 @@ agent_gate: allowed commands (each runs alone; no pipes, globs or quotes, except
   ls     [-l|-a|-h|-t|-1 ...] [PATH]  list a directory under the read roots
   head|tail [-n N] PATH               show part of a file (N <= $MAX_TAIL_LINES, capped at $MAX_CAT_BYTES bytes)
   cat    PATH                         show a small file (<= $MAX_CAT_BYTES bytes)
-$( (( SANDBOX && ENABLE_RUN )) && printf '  run    P COMMAND...                 run a short shell command in projects/P/workdir (pipes and quotes allowed;\n                                      sandboxed, no network, <= %ss, %s CPU-s, %sG, %s bytes of output)\n' "$RUN_TIMEOUT_SECONDS" "$RUN_CPU_SECONDS" "$RUN_MEM_GB" "$RUN_MAX_OUTPUT_BYTES")
+$( (( ENABLE_RUN )) && printf '  run    P COMMAND...                 run a short shell command in projects/P/workdir (pipes and quotes allowed;\n                                      sandboxed, no network, <= %ss, %s CPU-s, %sG, %s bytes of output)\n' "$RUN_TIMEOUT_SECONDS" "$RUN_CPU_SECONDS" "$RUN_MEM_GB" "$RUN_MAX_OUTPUT_BYTES")
 
 Relative paths are relative to $STAGE_DIR.
 Projects (P): ${PROJECTS[*]:-(none configured)}
 Read roots: ${roots_display[*]}
-Sandbox: $( (( SANDBOX )) && printf 'on: jobs can write only in projects/P/workdir (and $TMPDIR); TCP only to ports %s' "${SANDBOX_NET_PORTS[*]:-none}" || printf 'off')
+Sandbox: jobs and run write only in projects/P/workdir (jobs also \$TMPDIR); jobs reach TCP ports ${SANDBOX_NET_PORTS[*]:-none} only, run none
 Limits: name ${JOB_NAME_PREFIX}*, <= ${MAX_NCPUS:-?} cpus, <= ${MAX_MEM_GB:-?}G mem, <= ${MAX_WALLTIME_HOURS:-?}h walltime,
         <= $MAX_ACTIVE_JOBS_PER_PROJECT active jobs per project$( (( MAX_ACTIVE_JOBS > 0 )) && printf ', <= %s in total' "$MAX_ACTIVE_JOBS")
 EOF
@@ -416,19 +414,16 @@ qsub)
 
     sha="$(sha256sum -- "$snap" | cut -d' ' -f1)"
 
-    submit="$snap"
-    if (( SANDBOX )); then
-        [[ -f "$SANDBOX_EXEC" ]] || die_config "SANDBOX=1 but $SANDBOX_EXEC is missing (re-run hpc/install.sh)"
-        wrapper="$(make_sandboxed_job "$snap" "$sha" "$project" "$script")" || die_config "cannot write the sandbox wrapper"
-        submit="$wrapper"
-        cleanup_snap() { [[ -n "${snap:-}" && -f "$snap" ]] && rm -f -- "$snap"; [[ -n "${wrapper:-}" && -f "$wrapper" ]] && rm -f -- "$wrapper"; }
-    fi
+    [[ -f "$SANDBOX_EXEC" ]] || die_config "$SANDBOX_EXEC is missing (re-run hpc/install.sh)"
+    wrapper=""
+    cleanup_snap() { [[ -n "${snap:-}" && -f "$snap" ]] && rm -f -- "$snap"; [[ -n "${wrapper:-}" && -f "$wrapper" ]] && rm -f -- "$wrapper"; }
+    wrapper="$(make_sandboxed_job "$snap" "$sha" "$project" "$script")" || die_config "cannot write the sandbox wrapper"
 
     # PBS writes stdout/stderr to the submission directory unless -o/-e say otherwise.
     cd "$PROJECTS_DIR/$project/logs" || die_config "cannot cd to projects/$project/logs"
     # 9>&- : don't let qsub (or any helper process it leaves behind, e.g. PBS Pro's
     # qsub daemon) inherit the lock, or later submissions would wait on it.
-    if ! out="$("$QSUB" ${dep[@]+"${dep[@]}"} "$submit" 2>&1 9>&-)"; then
+    if ! out="$("$QSUB" ${dep[@]+"${dep[@]}"} "$wrapper" 2>&1 9>&-)"; then
         audit FAIL "qsub: $out"
         echo "agent_gate: qsub failed: $out" >&2
         exit 1
@@ -438,7 +433,7 @@ qsub)
         # The job may well have been submitted, so keep the exact script for the audit trail.
         kept="$STATE_DIR/submitted/unparsed_$(date +%Y%m%dT%H%M%S)_${sha:0:12}.sh"
         mv -- "$snap" "$kept" 2>/dev/null && snap=""
-        [[ -n "${wrapper:-}" ]] && mv -- "$wrapper" "${kept%.sh}.wrapper.sh" 2>/dev/null && wrapper=""
+        [[ -n "$wrapper" ]] && mv -- "$wrapper" "${kept%.sh}.wrapper.sh" 2>/dev/null && wrapper=""
         audit FAIL "unrecognised qsub output (script kept as $kept): $out"
         echo "agent_gate: submitted, but could not parse a job ID from: $out" >&2
         exit 1
@@ -447,7 +442,7 @@ qsub)
     if mv -- "$snap" "$STATE_DIR/submitted/${jobid}.sh" 2>/dev/null; then
         snap=""
     fi
-    if [[ -n "${wrapper:-}" ]] && mv -- "$wrapper" "$STATE_DIR/submitted/${jobid}.wrapper.sh" 2>/dev/null; then
+    if mv -- "$wrapper" "$STATE_DIR/submitted/${jobid}.wrapper.sh" 2>/dev/null; then
         wrapper=""
     fi
     audit ALLOW "submitted $jobid for project $project ($report)"
