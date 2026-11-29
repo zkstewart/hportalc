@@ -12,7 +12,7 @@ when blocked, so the important limits are enforced outside the agent's control.
 |---|---|---|
 | Deleting or overwriting input data | Read-only permissions (`protect_data.sh`) | Gate has no `rm`/`mv`; denylist rejects `rm -r`, `find -delete`, etc. in job scripts |
 | Running computation on the login node | Forced command: the key can only run the gate, which allows only light commands | `cat` capped at 1 MiB, `head`/`tail` line caps, `ls` without `-R` |
-| Oversized or runaway jobs | `check_job_script.sh` caps (cpus, mem, walltime, arrays) | Max active jobs; every submission logged with a copy of the script |
+| Oversized or runaway jobs | `check_job_script.sh` caps (cpus, mem, walltime, arrays) | Max active jobs per project (only projects you list can submit); every submission logged with a copy of the script |
 | Agent touching *your* jobs | `qdel` only accepts job IDs in the gate's ledger | Job name prefix `agent_` makes agent jobs obvious in `qstat` |
 | Agent using your personal key or alias | `IdentitiesOnly`/`IdentityAgent none` on the alias; separate ControlPath | Claude Code deny rules for `~/.ssh/**`, `ssh hpc`, `ssh-add`; hook blocks other hosts and ssh options |
 | Agent loosening its own rules | Gate config and state live outside the upload directory | Local deny rules on editing `~/.config/agent_gate` and this repo |

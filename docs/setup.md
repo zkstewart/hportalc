@@ -107,8 +107,9 @@ This creates:
 |---|---|---|
 | `~/.local/share/agent_gate/bin/` | `agent_gate.sh`, `check_job_script.sh` | no |
 | `~/.config/agent_gate/agent_gate.conf` | limits, paths, denylist | no |
-| `~/agent_jobs/jobs/` | job scripts the agent uploads (moves with `STAGE_DIR`, step 5) | yes (via rsync) |
-| `~/agent_jobs/logs/` | PBS stdout/stderr (default output location) | yes |
+| `~/agent_jobs/` | `STAGE_DIR`: everything the agent can upload to (moves with `STAGE_DIR`, step 5) | yes (via rsync) |
+| `~/agent_jobs/projects/<project>/jobs/` | job scripts, one folder per project listed in `PROJECTS` | yes |
+| `~/agent_jobs/projects/<project>/logs/` | PBS stdout/stderr for that project (default output location) | yes |
 | `~/.agent_gate/` | audit log, job ledger, copies of submitted scripts | no |
 
 Check the "tools from a NON-login shell" section of the output. Forced commands
@@ -180,17 +181,25 @@ nano ~/.config/agent_gate/agent_gate.conf
   relative path it uses. It defaults to `~/agent_jobs`. If you want a single
   working directory on `/scratch` where the agent can both upload inputs/scripts
   and download job outputs, point `STAGE_DIR` there, for example
-  `/scratch/<HPC_USER>/agent_work` (see [worked-example.md](worked-example.md)).
+  `/scratch/<HPC_USER>/agent_work` (see [projects.md](projects.md) for the
+  suggested `data/` and `projects/` layout inside it).
   - Make it a **new, dedicated directory**, not a parent of your input data. The
     agent can overwrite any file in `STAGE_DIR` by uploading over it (only
     `--delete` is blocked), so inputs must live outside it, or at least be
     read-only (step 7).
   - The gate refuses to start if `STAGE_DIR` is `/`, `$HOME` or anything above
     it, `/home`, `/scratch` or `/scratch/$USER`.
-  - If you change it after step 4, re-run `install.sh` to create its `jobs/` and
-    `logs/` folders with private permissions.
-- `MAX_*`: match your HPC's limits and your own comfort level. The defaults are
-  48h, 24 cpus and 220G per job, and 5 jobs at once.
+  - If you change it after step 4, re-run `install.sh` to create it with
+    private permissions.
+- `PROJECTS`: one name per agent session, for example one per sample. Job
+  scripts go in `projects/<name>/jobs/`, and only listed projects can submit.
+  See [projects.md](projects.md). Nothing can be submitted until you list at
+  least one.
+- `MAX_ACTIVE_JOBS_PER_PROJECT` / `MAX_ACTIVE_JOBS`: queued-or-running jobs per
+  project (default 5), and an optional total across all projects (default 0,
+  no total). How many projects you keep busy at once is up to you.
+- Other `MAX_*`: match your HPC's limits and your own comfort level. The
+  defaults are 48h, 24 cpus and 220G per job.
 - `READ_ROOTS`: add directories the agent should be able to `ls`/`tail`, such as
   the pipeline work directory. Leave out raw data directories unless needed.
 - `DENY_PATTERNS` / `ALLOWED_PBS_OPTS` / `ALLOWED_RESOURCES` / `REQUIRE_NOUNSET`:
@@ -240,13 +249,16 @@ chmod 600 ~/.ssh/authorized_keys
 ## 7. [HPC] Protect your data
 
 ```bash
-~/hportalc/hpc/protect_data.sh /scratch/<HPC_USER>/myproject/{reads,assembly,reference}
+~/hportalc/hpc/protect_data.sh /scratch/<HPC_USER>/agent_work/data/sampleA/{hic,hifiasm,nanopore}
 ```
 
 That's a dry run. Re-run with `--apply` once the list looks right. Use `--undo`
 when *you* need to change something.
 
 Do **not** protect the pipeline's work directory. Jobs need to write there.
+`protect_data.sh` works recursively, so protect each input folder rather than
+their parent if the work directory sits beside them (as in
+[projects.md](projects.md)).
 
 ## 8. [PC] Copy the gate config to your PC
 
@@ -333,8 +345,8 @@ real pipeline. Move to the real project once a few trial runs have gone cleanly
    them, copy `local/claude/hooks/hpc_guard.json.example` to
    `local/claude/hooks/hpc_guard.json` (in this repo, next to the hook) and edit it.
 3. Add the contents of `local/claude/CLAUDE.md.example` to the project's
-   `CLAUDE.md`. Replace `/path/to/hportalc` there too, and if you moved
-   `STAGE_DIR`, change its mentions of `~/agent_jobs/`.
+   `CLAUDE.md`. Fill in its "This session" section (the project name and
+   your `STAGE_DIR`), and replace `/path/to/hportalc`.
 
 Then start a **new** conversation in the project: Claude Code reads settings and
 hooks when a session starts. Check that `ssh hportalc help` runs without a

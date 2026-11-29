@@ -25,10 +25,12 @@ QSTAT="$TESTS/mocks/qstat"
 QDEL="$TESTS/mocks/qdel"
 QSELECT="$TESTS/mocks/qselect"
 RRSYNC="$TESTS/mocks/rrsync"
-MAX_ACTIVE_JOBS=3
+MAX_ACTIVE_JOBS_PER_PROJECT=3
+MAX_ACTIVE_JOBS=0
+PROJECTS=(p1 p2)
 READ_ROOTS=("\$STAGE_DIR" "$HOME/workdir")
 EOF
-mkdir -p "$HOME/agent_jobs/jobs" "$HOME/workdir" "$HOME/secret"
+mkdir -p "$HOME/agent_jobs/projects/p1/jobs" "$HOME/agent_jobs/projects/p2/jobs" "$HOME/workdir" "$HOME/secret"
 echo "result line" > "$HOME/workdir/result.txt"
 echo "top secret" > "$HOME/secret/data.txt"
 head -c 2000000 /dev/zero > "$HOME/workdir/big.bin"
@@ -285,7 +287,8 @@ grep -q "custom job shell (-S) is not allowed" <<< "$out" && ! grep -q "unexpect
 
 # ---------------------------------------------------------------------------
 echo "agent_gate.sh"
-cp "$TESTS"/fixtures/*.sh "$HOME/agent_jobs/jobs/"
+cp "$TESTS"/fixtures/*.sh "$HOME/agent_jobs/projects/p1/jobs/"
+cp "$TESTS/fixtures/good.sh" "$HOME/agent_jobs/projects/p2/jobs/"
 
 gate() { SSH_ORIGINAL_COMMAND="$1" SSH_CLIENT="127.0.0.1 5555 22" "$GATE" 2>&1; }
 expect_gate() {   # expect_gate allow|deny "COMMAND" [pattern]
@@ -330,43 +333,75 @@ expect_gate allow "rsync --server --sender -vlogDtpre.iLsfxCIvu . logs/"
 mv "$CONF.bak" "$CONF"
 
 # check / qsub
-expect_gate allow "check jobs/good.sh"                 "OK: name=agent_good"
-expect_gate deny  "check jobs/rm_rf.sh"                "denied pattern"
-expect_gate deny  "qsub jobs/rm_rf.sh"                 "failed policy checks"
+expect_gate allow "check projects/p1/jobs/good.sh"                 "OK: name=agent_good"
+expect_gate deny  "check projects/p1/jobs/rm_rf.sh"                "denied pattern"
+expect_gate deny  "qsub projects/p1/jobs/rm_rf.sh"                 "failed policy checks"
 expect_gate deny  "qsub /etc/hosts"                    "under .*/jobs"
 expect_gate deny  "qsub ../.bashrc"                    "under .*/jobs"
-ln -s "$HOME/secret/data.txt" "$HOME/agent_jobs/jobs/sneaky.sh"
-expect_gate deny  "qsub jobs/sneaky.sh"                "under .*/jobs"
-expect_gate deny  "qsub -l ncpus=64 jobs/good.sh"      "usage: qsub"
+ln -s "$HOME/secret/data.txt" "$HOME/agent_jobs/projects/p1/jobs/sneaky.sh"
+expect_gate deny  "qsub projects/p1/jobs/sneaky.sh"                "under .*/jobs"
+expect_gate deny  "qsub -l ncpus=64 projects/p1/jobs/good.sh"      "usage: qsub"
 expect_gate deny  "qsub -I"                            "usage: qsub"
-expect_gate deny  "qsub -W block=true jobs/good.sh"    "only '-W depend"
-expect_gate allow "qsub jobs/good.sh"                  "^1001.mockpbs$"
+expect_gate deny  "qsub -W block=true projects/p1/jobs/good.sh"    "only '-W depend"
+expect_gate allow "qsub projects/p1/jobs/good.sh"                  "^1001.mockpbs$"
 grep -q "qsub $HOME/.agent_gate/submitted/pending\..*\.sh" "$MOCK_STATE/calls.log" \
     && ok "qsub submitted immutable snapshot (no TOCTOU)" || bad "qsub snapshot args" "$(cat "$MOCK_STATE/calls.log")"
-expect_gate allow "qsub -W depend=afterok:1001.mockpbs jobs/select_ok.sh" "^1002.mockpbs$"
+expect_gate allow "qsub -W depend=afterok:1001.mockpbs projects/p1/jobs/select_ok.sh" "^1002.mockpbs$"
 grep -q "qsub -W depend=afterok:1001.mockpbs" "$MOCK_STATE/calls.log" && ok "dependency passed through" || bad "dependency" "$(cat "$MOCK_STATE/calls.log")"
 [[ -f "$HOME/.agent_gate/submitted/1001.mockpbs.sh" ]] && ok "submitted script snapshot kept" || bad "snapshot missing" "$(ls -la "$HOME/.agent_gate/submitted")"
 expect_gate allow "jobs"                               "1002.mockpbs"
-expect_gate allow "qsub jobs/good.sh"                  "^1003.mockpbs$"
-expect_gate deny  "qsub jobs/good.sh"                  "3 agent jobs already"
+expect_gate allow "qsub projects/p1/jobs/good.sh"                  "^1003.mockpbs$"
+expect_gate deny  "qsub projects/p1/jobs/good.sh"                  "3 agent jobs already"
 echo "999.mockpbs" >> "$MOCK_STATE/live"                # a job of yours not submitted via the gate
 
 # qdel: only ledger jobs
 expect_gate deny  "qdel 999.mockpbs"                   "not submitted through the gate"
 expect_gate deny  "qdel notanid"                       "not a job ID"
 expect_gate allow "qdel 1003.mockpbs"
-expect_gate allow "qsub jobs/good.sh"                  "^1004.mockpbs$"
+expect_gate allow "qsub projects/p1/jobs/good.sh"                  "^1004.mockpbs$"
 touch "$MOCK_STATE/qsub_fail"; sed -i '/^100[0-9]/d' "$MOCK_STATE/live"
-expect_gate deny  "qsub jobs/good.sh"                  "qsub failed"
+expect_gate deny  "qsub projects/p1/jobs/good.sh"                  "qsub failed"
 rm "$MOCK_STATE/qsub_fail"
 # round 2: the qsub lock must not leak into qsub; unparseable output keeps the script
 ! grep -q "lock leaked" "$MOCK_STATE/calls.log" && ok "qsub lock fd not inherited by qsub" \
     || bad "qsub inherited the lock fd" "$(cat "$MOCK_STATE/calls.log")"
 touch "$MOCK_STATE/qsub_garbage"
-expect_gate deny  "qsub jobs/good.sh"                  "could not parse a job ID"
+expect_gate deny  "qsub projects/p1/jobs/good.sh"                  "could not parse a job ID"
 rm "$MOCK_STATE/qsub_garbage"
 ls "$HOME/.agent_gate/submitted/"unparsed_*.sh >/dev/null 2>&1 && ok "script kept when qsub output is unparseable" \
     || bad "unparsed submission snapshot missing" "$(ls -la "$HOME/.agent_gate/submitted")"
+
+# projects: layout, per-project and overall limits, default log folder
+: > "$MOCK_STATE/live"
+[[ -d "$HOME/agent_jobs/projects/p2/logs" ]] && ok "gate creates projects/<p>/logs for listed projects" \
+    || bad "project logs dir missing" "$(ls -R "$HOME/agent_jobs/projects")"
+mkdir -p "$HOME/agent_jobs/jobs" "$HOME/agent_jobs/projects/rogue/jobs" "$HOME/agent_jobs/projects/p1/other"
+cp "$TESTS/fixtures/good.sh" "$HOME/agent_jobs/jobs/"
+cp "$TESTS/fixtures/good.sh" "$HOME/agent_jobs/projects/rogue/jobs/"
+cp "$TESTS/fixtures/good.sh" "$HOME/agent_jobs/projects/p1/other/"
+expect_gate deny  "qsub jobs/good.sh"                  "under projects/<project>/jobs/"
+expect_gate deny  "qsub projects/rogue/jobs/good.sh"   "not listed in PROJECTS"
+expect_gate deny  "qsub projects/p1/other/good.sh"     "under projects/<project>/jobs/"
+expect_gate deny  "check projects/rogue/jobs/good.sh"  "not listed in PROJECTS"
+expect_gate allow "qsub projects/p1/jobs/good.sh"      "^1005.mockpbs$"
+grep -q "^cwd $HOME/agent_jobs/projects/p1/logs$" "$MOCK_STATE/calls.log" \
+    && ok "qsub runs from projects/<p>/logs (default output folder)" || bad "qsub cwd" "$(grep '^cwd' "$MOCK_STATE/calls.log")"
+expect_gate allow "qsub projects/p1/jobs/good.sh"      "^1006.mockpbs$"
+expect_gate allow "qsub projects/p1/jobs/good.sh"      "^1007.mockpbs$"
+expect_gate deny  "qsub projects/p1/jobs/good.sh"      "already queued/running for project p1 (limit 3)"
+expect_gate allow "qsub projects/p2/jobs/good.sh"      "^1008.mockpbs$"
+expect_gate allow "jobs p2"                            "1008.mockpbs	p2	projects/p2/jobs/good.sh"
+out="$(gate "jobs p2")"; ! grep -q "1005.mockpbs" <<< "$out" && ok "jobs PROJECT lists only that project" || bad "jobs filter" "$out"
+expect_gate allow "jobs"                               "1005.mockpbs	p1"
+expect_gate deny  "jobs ../x"                          "shell syntax\|not a project name"
+cp "$CONF" "$CONF.bak"; echo 'MAX_ACTIVE_JOBS=4' >> "$CONF"
+expect_gate deny  "qsub projects/p2/jobs/good.sh"      "across all projects (overall limit 4)"
+expect_gate allow "help"                               "<= 4 in total"
+mv "$CONF.bak" "$CONF"
+cp "$CONF" "$CONF.bak"; echo 'PROJECTS=(ok "bad name")' >> "$CONF"
+expect_gate deny  "help"                               "project name 'bad name'"
+mv "$CONF.bak" "$CONF"
+: > "$MOCK_STATE/live"
 
 # qstat
 expect_gate allow "qstat -f 1001.mockpbs"              "mock qstat output for: -f 1001.mockpbs"
@@ -376,7 +411,7 @@ expect_gate deny  "qstat -x"                           "requires a job ID or -u 
 expect_gate deny  "qstat @other_server"                "unsupported qstat argument"
 
 # read commands
-expect_gate allow "ls -l logs"
+expect_gate allow "ls -l projects/p1/logs"
 expect_gate allow "ls $HOME/workdir"                   "result.txt"
 expect_gate deny  "ls $HOME/secret"                    "outside the read roots"
 expect_gate deny  "ls /"                               "outside the read roots"
@@ -389,10 +424,10 @@ expect_gate deny  "tail -f $HOME/workdir/result.txt"   "only -n N"
 long_bytes="$(gate "head -n 1 $HOME/workdir/longline.txt" | wc -c)"
 (( long_bytes <= 1048576 )) && ok "head caps output bytes ($long_bytes <= 1048576)" || bad "head byte cap exceeded ($long_bytes)"
 expect_gate deny  "cat $HOME/secret/data.txt"          "outside the read roots"
-expect_gate deny  "cat jobs/sneaky.sh"                 "outside the read roots"
+expect_gate deny  "cat projects/p1/jobs/sneaky.sh"                 "outside the read roots"
 expect_gate deny  "cat ../.agent_gate/ledger.tsv"      "outside the read roots"
 expect_gate deny  "cat $HOME/workdir/big.bin"          "use head or tail"
-expect_gate allow "cat jobs/good.sh"                   "samtools"
+expect_gate allow "cat projects/p1/jobs/good.sh"                   "samtools"
 expect_gate deny  "cat /etc/passwd"                    "outside the read roots"
 
 # audit log
@@ -448,6 +483,10 @@ expect_hook block "rsync -av hpc_jobs/agent_rm.sh hportalc:jobs/ --exclude '*.ba
 expect_hook block "rsync -av hpc_jobs/*.sh hportalc:jobs/"            "agent_rm.sh"
 expect_hook block "cd hpc_jobs && rsync -av agent_rm.sh hportalc:jobs/" "fail the HPC policy"
 expect_hook block "rsync -av hpc_jobs/ hportalc:jobs/"                "agent_rm.sh"
+expect_hook allow "rsync -av hpc_jobs/agent_good.sh hportalc:projects/p1/jobs/"
+expect_hook block "rsync -av hpc_jobs/agent_rm.sh hportalc:projects/p1/jobs/"   "fail the HPC policy"
+expect_hook block "rsync -av scripts/helper_ok.sh hportalc:projects/p1/jobs/"   "fail the HPC policy"
+expect_hook allow "rsync -av scripts/helper_ok.sh hportalc:data/p1/scripts/"
 expect_hook block "rsync -av --delete hpc_jobs/agent_good.sh hportalc:jobs/" "--delete"
 expect_hook block "rsync -av --del hpc_jobs/agent_good.sh hportalc:jobs/" "--del"
 expect_hook block "rsync -avL hportalc:jobs/ ./"                      "not allowed"

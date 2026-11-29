@@ -11,7 +11,8 @@ Runs before every Bash command Claude Code wants to execute. It:
      or RSYNC_RSH/RSYNC_CONNECT_PROG env vars).
   3. Blocks scp/sftp/sshfs/mosh/autossh (use rsync; the gate only accepts rsync).
   4. Before an rsync upload to the alias, runs check_job_script.sh on every local
-     *.sh being uploaded (full PBS checks for jobs/ and agent_*.sh, content-only
+     *.sh being uploaded (full PBS checks for projects/<project>/jobs/ and
+     agent_*.sh, content-only
      checks for non-PBS helper scripts uploaded elsewhere), using the same
      agent_gate.conf as the HPC, so policy problems surface before anything
      leaves the PC.
@@ -309,7 +310,8 @@ def check_rsync(args, cfg, cwd):
         block("rsync --del/--delete/--remove-source-files are not allowed (the gate refuses them too)")
 
     dest_path = dest.split(":", 1)[1].lstrip("/")
-    is_jobs_dest = (dest_path == "jobs" or dest_path.startswith("jobs/"))
+    # projects/<project>/jobs/... (or any path with a jobs/ component) holds job scripts
+    is_jobs_dest = re.search(r"(^|/)jobs(/|$)", dest_path) is not None
     job_prefix = cfg.get("job_name_prefix", "agent_")
 
     full_scripts = []
@@ -400,7 +402,7 @@ def main():
             continue
         if prog in {"scp", "sftp", "sshfs", "mosh", "autossh"}:
             if any(remote_host(a) or a.split("@")[-1] == cfg["agent_alias"] for a in args):
-                block(f"{prog} is not supported; use 'rsync FILE {cfg['agent_alias']}:jobs/' instead")
+                block(f"{prog} is not supported; use 'rsync FILE {cfg['agent_alias']}:projects/<project>/jobs/' instead")
             if not cfg["allow_other_hosts"]:
                 block(f"{prog} is not allowed")
             continue

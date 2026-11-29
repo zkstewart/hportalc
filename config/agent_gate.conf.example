@@ -17,11 +17,13 @@ HPC_HOME="__HPC_HOME__"
 # Locations
 # ---------------------------------------------------------------------------
 
-# The only directory the agent can write to (via rsync). Job scripts go in
-# $STAGE_DIR/jobs, scheduler stdout/stderr default to $STAGE_DIR/logs.
-# If you want a single working directory on /scratch where the agent can upload
-# inputs, run jobs, and download outputs, point STAGE_DIR at that directory
-# (keeping STATE_DIR outside it, e.g. in $HPC_HOME/.agent_gate).
+# The only directory the agent can write to (via rsync), and the root of every
+# relative path it uses. Suggested layout (see docs/projects.md):
+#   $STAGE_DIR/data/<project>/          inputs (read-only) and the pipeline's work directory
+#   $STAGE_DIR/projects/<project>/jobs/ job scripts the agent uploads
+#   $STAGE_DIR/projects/<project>/logs/ scheduler stdout/stderr (default)
+# Point STAGE_DIR at a working directory on /scratch if the agent should upload
+# inputs, run jobs and download outputs there (keeping STATE_DIR outside it).
 # Use a new, dedicated subdirectory such as /scratch/USER/agent_work. The gate
 # refuses /, $HOME (or anything above it), /home, /scratch and /scratch/$USER.
 STAGE_DIR="$HPC_HOME/agent_jobs"
@@ -35,6 +37,15 @@ STATE_DIR="$HPC_HOME/.agent_gate"
 # the agent to look at results, e.g. "/scratch/USER/project/workdir".
 READ_ROOTS=(
     "$STAGE_DIR"
+)
+
+# Projects the agent may submit jobs for: one per agent session, e.g. one per
+# sample. Job scripts must be in $STAGE_DIR/projects/<project>/jobs/; the gate
+# creates that folder and .../logs/ for each project listed here. Only listed
+# projects are accepted, so an agent can't sidestep its job limit by inventing a
+# new project. Names: 1-40 chars of [A-Za-z0-9_.-].
+PROJECTS=(
+    # sampleA
 )
 
 # ---------------------------------------------------------------------------
@@ -55,7 +66,8 @@ RRSYNC_OPTS=(-no-del -munge)     # forbid --delete/--remove-source-files and mun
 # Job policy (enforced by check_job_script.sh)
 # ---------------------------------------------------------------------------
 JOB_NAME_PREFIX="agent_"    # every job must be named agent_*, so they are easy to spot in qstat
-MAX_ACTIVE_JOBS=5           # queued + running jobs submitted through the gate
+MAX_ACTIVE_JOBS_PER_PROJECT=5   # queued + running jobs per project
+MAX_ACTIVE_JOBS=0               # across all projects; 0 = no overall limit (you keep the number of busy projects sensible)
 MAX_WALLTIME_HOURS=48
 MAX_NCPUS=24
 MAX_MEM_GB=220

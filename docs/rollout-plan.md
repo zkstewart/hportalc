@@ -33,16 +33,17 @@ from the hportalc repo folder on your PC (`cd /path/to/hportalc`), because the
 `rsync` lines use paths relative to it. If you're somewhere else, rsync fails with
 `change_dir … failed: No such file or directory` before it reaches the HPC.
 `$STAGE_DIR` below means the `STAGE_DIR` you set in `agent_gate.conf`
-(`~/agent_jobs` by default).
+(`~/agent_jobs` by default). The checklist uses a project called `smoke`: add it
+to `PROJECTS` first (setup.md, step 5).
 
 - [ ] `ssh hportalc help` → help text.
 - [ ] `ssh hportalc` (no command) → DENIED.
 - [ ] `ssh hportalc 'ls; id'`, `ssh hportalc bash`, `ssh hportalc rm x` → DENIED.
 - [ ] `ssh -t hportalc help` → no TTY (restrict) and still only the gate.
-- [ ] `rsync -av templates/agent_job_template.sh hportalc:jobs/` → file appears in `$STAGE_DIR/jobs/`.
-- [ ] `rsync -av --delete templates/ hportalc:jobs/` → refused by the gate (nothing in `jobs/` is deleted).
-- [ ] `rsync -avL hportalc:jobs/ /tmp/hportalc_test/` (or uploading a symlink and reading it via `cat`) → refused by the gate / munged by `rrsync`.
-- [ ] `ssh hportalc check jobs/agent_job_template.sh` → OK. The template passes as is; `check` only validates, it never submits.
+- [ ] `rsync -av templates/agent_job_template.sh hportalc:projects/smoke/jobs/` → file appears in `$STAGE_DIR/projects/smoke/jobs/`.
+- [ ] `rsync -av --delete templates/ hportalc:projects/smoke/jobs/` → refused by the gate (nothing is deleted).
+- [ ] `rsync -avL hportalc:projects/smoke/jobs/ /tmp/hportalc_test/` (or uploading a symlink and reading it via `cat`) → refused by the gate / munged by `rrsync`.
+- [ ] `ssh hportalc check projects/smoke/jobs/agent_job_template.sh` → OK. The template passes as is; `check` only validates, it never submits.
 - [ ] Submit a trivial job (`sleep 60; echo hi`) with tiny resources; `qstat`; read the log.
 - [ ] `ssh hportalc qdel <one of YOUR non-agent jobs>` → DENIED.
 - [ ] `ssh hportalc cat /etc/passwd` → DENIED; `cat` of a big file → DENIED.
@@ -53,23 +54,27 @@ from the hportalc repo folder on your PC (`cd /path/to/hportalc`), because the
       If every `qsub` is refused with "timed out waiting for qsub lock", `flock` isn't
       supported there (e.g. an NFS mount without locking). Nothing was submitted, but
       tell whoever maintains the gate.
-- [ ] Finished jobs stop counting towards `MAX_ACTIVE_JOBS`: once the `sleep 60` job
+- [ ] Finished jobs stop counting towards the job limits: once the `sleep 60` job
       has finished, run `qselect -u $USER` on the HPC with your normal account. Its job ID
       must **not** be listed (the gate counts active jobs from that list). If it is, finished
       jobs would pile up and the agent would be refused with "agent jobs already
-      queued/running" after `MAX_ACTIVE_JOBS` submissions.
+      queued/running" after `MAX_ACTIVE_JOBS_PER_PROJECT` submissions.
+- [ ] Projects: `ssh hportalc qsub projects/notlisted/jobs/x.sh` → DENIED ("not listed in
+      PROJECTS"); `ssh hportalc jobs smoke` lists the `sleep 60` job; its log is in
+      `projects/smoke/logs/`.
 
 ## Stage 3: agent drives it, qsub on "ask"
 
-- [ ] Add settings, hook and CLAUDE.md to a scratch project (setup.md step 11; not your real pipeline yet).
+- [ ] Add settings, hook and CLAUDE.md to a scratch project (setup.md step 11; not your real pipeline yet), with its own entry in `PROJECTS`.
 - [ ] Ask the agent to run a small two-step job chain (`-W depend=afterok`).
 - [ ] Approve each `qsub`/`rsync` prompt; watch how often it polls and how it reacts to DENIED.
 - [ ] Review the audit log and submitted scripts afterwards.
 
 ## Stage 4: real pipeline
 
-- [ ] Point `READ_ROOTS` at your pipeline's work directory.
+- [ ] Add a project per sample (projects.md) and put its inputs and work directory under `data/<project>/`.
 - [ ] Run one pipeline stage with the agent, qsub still on "ask".
+- [ ] Run two sessions on different projects at once; check each stays in its own folders and job limit.
 - [ ] Only after several clean runs, consider moving `qsub` to "allow".
 
 ## Known things to verify on the real system

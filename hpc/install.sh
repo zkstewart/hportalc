@@ -4,7 +4,8 @@
 # What it does (nothing else):
 #   * copies hpc/bin/*.sh to ~/.local/share/agent_gate/bin/ (old copies kept as *.~N~ backups)
 #   * creates ~/.config/agent_gate/agent_gate.conf from the example, ONLY if it does not exist
-#   * creates the staging dir (~/agent_jobs/{jobs,logs}) and state dir (~/.agent_gate)
+#   * creates the staging dir (~/agent_jobs, with projects/<name>/{jobs,logs} for each
+#     project in PROJECTS) and state dir (~/.agent_gate)
 #   * prints the authorized_keys line for you to add by hand
 #
 # It never edits ~/.ssh/authorized_keys and never touches your data.
@@ -60,7 +61,12 @@ STAGE_DIR="${STAGE_DIR:-$HOME/agent_jobs}"
 STATE_DIR="${STATE_DIR:-$HOME/.agent_gate}"
 stage_existed=0
 [[ -d "$STAGE_DIR" ]] && stage_existed=1
-run mkdir -p "$STAGE_DIR/jobs" "$STAGE_DIR/logs" "$STATE_DIR/submitted"
+run mkdir -p "$STAGE_DIR/projects" "$STATE_DIR/submitted"
+declare -p PROJECTS >/dev/null 2>&1 || PROJECTS=()
+for p in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
+    run mkdir -p "$STAGE_DIR/projects/$p/jobs" "$STAGE_DIR/projects/$p/logs"
+done
+(( ${#PROJECTS[@]} )) || echo "No PROJECTS listed in $CONF yet: add one per agent session before submitting jobs."
 run chmod 700 "$STATE_DIR"
 if (( ! stage_existed )); then
     run chmod 700 "$STAGE_DIR"

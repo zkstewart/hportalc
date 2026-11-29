@@ -1,5 +1,5 @@
 #!/bin/bash -l
-#PBS -N agent_CHANGE_ME
+#PBS -N agent_CHANGE_ME_PROJECT_step
 #PBS -l walltime=12:00:00
 #PBS -l mem=8G
 #PBS -l ncpus=1
@@ -11,13 +11,13 @@
 # Policy enforced by the gate (see `ssh hportalc help` for current values):
 #   - name must start with agent_
 #   - walltime, mem and ncpus must be explicit and within limits
-#   - output (-o/-e) defaults to ~/agent_jobs/logs/ when omitted; if set, it must be inside ~/agent_jobs/
+#   - output (-o/-e) defaults to $STAGE_DIR/projects/<project>/logs/ when omitted; if set, it must be inside $STAGE_DIR
 #   - `set -u` (or `set -euo pipefail`) is required; around conda activate / module load,
 #     you can temporarily bracket with `set +u` ... `set -u`
 #   - no recursive/forced rm, chmod/chown, find -delete/-exec rm, ssh/scp, or nested qsub
 #     (for single optional temp files use `rm file || true`; put large intermediates in $TMPDIR / $PBS_JOBFS)
 #   - no interactive (-I), held (-h), custom shell (-S), or disallowed #PBS options
-#   - note: qsub runs from ~/agent_jobs/logs/, so always `cd` to your explicit STEPDIR (do not rely on $PBS_O_WORKDIR)
+#   - note: qsub runs from projects/<project>/logs/, so always `cd` to your explicit STEPDIR (do not rely on $PBS_O_WORKDIR)
 #
 # Resource notes for this HPC (example values; replace with your cluster's guidance):
 #   walltime limit 48h; ncpus <= ~20 queues fast, 24 is ok;
@@ -29,11 +29,15 @@ set -euo pipefail
 
 ####
 
+# The gate's STAGE_DIR and this session's project (see docs/projects.md)
+STAGE=/scratch/CHANGE_ME_USER/agent_work
+PROJECT=CHANGE_ME_PROJECT
+
 # Inputs (read-only; never write here)
-INPUT=/scratch/CHANGE_ME_USER/CHANGE_ME_PROJECT/inputs/CHANGE_ME.fasta
+INPUT="${STAGE}/data/${PROJECT}/CHANGE_ME_inputs/CHANGE_ME.fasta"
 
 # Outputs: everything this job writes goes under WORKDIR
-WORKDIR=/scratch/CHANGE_ME_USER/CHANGE_ME_PROJECT/workdir
+WORKDIR="${STAGE}/data/${PROJECT}/CHANGE_ME_workdir"
 STEPDIR="${WORKDIR}/CHANGE_ME_step"
 
 ####

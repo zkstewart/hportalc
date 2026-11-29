@@ -1,6 +1,7 @@
 #!/bin/bash
 # mock qsub: records args, prints an incrementing job id
 echo "qsub $*" >> "$MOCK_STATE/calls.log"
+echo "cwd $PWD" >> "$MOCK_STATE/calls.log"
 [[ -f "$MOCK_STATE/qsub_fail" ]] && { echo "qsub: mock failure" >&2; exit 1; }
 # record whether the gate's lock file descriptor leaked into qsub
 ls -l /proc/$$/fd 2>/dev/null | grep -q 'qsub.lock' && echo "lock leaked" >> "$MOCK_STATE/calls.log"
