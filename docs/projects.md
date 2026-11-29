@@ -71,7 +71,10 @@ anything the script sets. Then, for every path, it:
 - refuses empty paths (an empty variable), `.`, `..` and `rm`-style options.
 
 All paths are checked before anything is deleted, so one bad path means nothing
-is removed. Paths that don't exist are skipped. Folders are removed recursively
+is removed. Paths that don't exist are skipped if they would be inside the
+workdir, and refused if they would be outside it (an empty variable turning
+`$WORKDIR/tmp` into `/tmp` is caught even when `/tmp` has no such file). The
+workdir must be a real folder, not a symlink. Folders are removed recursively
 without following symlinks inside them. Each deletion is logged to
 `~/.agent_gate/workdir_rm.log`.
 
@@ -158,7 +161,12 @@ updating:
 - add `PROJECTS=(...)` and `MAX_ACTIVE_JOBS_PER_PROJECT=5` to your
   `agent_gate.conf`, and set `MAX_ACTIVE_JOBS=0` unless you want an overall
   cap. An old `MAX_ACTIVE_JOBS=5` still works, as an overall cap of 5;
+- pull the repo on the HPC and re-run `~/hportalc/hpc/install.sh` to install
+  the updated gate and `workdir_rm` and create `projects/<name>/{jobs,logs,workdir}/`;
 - move any scripts you still need from `jobs/` into `projects/<name>/jobs/`,
-  and inputs into `projects/<name>/data/`. The old `jobs/` and `logs/` folders
-  are no longer used; delete them when you no longer need the logs;
-- update `CLAUDE.md` in each agent project from the new `CLAUDE.md.example`.
+  inputs into `projects/<name>/data/`, and any existing pipeline workdir into
+  `projects/<name>/workdir/`. The old `jobs/` and `logs/` folders are no longer
+  used; delete them when you no longer need the logs;
+- update `.claude/settings.json` so `"Bash(ssh hportalc jobs:*)"` allows
+  `ssh hportalc jobs <project>`, and update `CLAUDE.md` in each agent project
+  from the new `CLAUDE.md.example`.

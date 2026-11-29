@@ -11,7 +11,7 @@ GATE="$REPO/hpc/bin/agent_gate.sh"
 HOOK="$REPO/local/claude/hooks/hpc_guard.py"
 
 T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+trap 'chmod -R u+w "$T" 2>/dev/null || true; rm -rf "$T"' EXIT
 
 export HOME="$T/home"
 export MOCK_STATE="$T/mock"
@@ -401,6 +401,13 @@ mv "$CONF.bak" "$CONF"
 cp "$CONF" "$CONF.bak"; echo 'PROJECTS=(ok "bad name")' >> "$CONF"
 expect_gate deny  "help"                               "project name 'bad name'"
 mv "$CONF.bak" "$CONF"
+cp "$CONF" "$CONF.bak"; echo 'PROJECTS=()' >> "$CONF"
+expect_gate allow "help"                               "(none configured)"
+expect_gate deny  "qsub projects/p1/jobs/good.sh"      "not listed in PROJECTS"
+mv "$CONF.bak" "$CONF"
+cp "$CONF" "$CONF.bak"; echo 'MAX_ACTIVE_JOBS_PER_PROJECT=08' >> "$CONF"
+expect_gate allow "help"                               "<= 8 active jobs per project"
+mv "$CONF.bak" "$CONF"
 : > "$MOCK_STATE/live"
 
 # qstat
@@ -445,6 +452,9 @@ for bad_stage in '$HPC_HOME' '$(dirname "$HPC_HOME")' '/' '/scratch' '/scratch/$
     expect_gate deny "help" "STAGE_DIR must be a dedicated subdirectory"
     mv "$CONF.bak" "$CONF"
 done
+cp "$CONF" "$CONF.bak"; echo 'STAGE_DIR="$HPC_HOME/.local/share/hportalc"' >> "$CONF"
+expect_gate deny "help" "hportalc helper binaries must not be inside"
+mv "$CONF.bak" "$CONF"
 
 # ---------------------------------------------------------------------------
 echo "workdir_rm"
@@ -481,7 +491,8 @@ reset_tree
 expect_wrm ok     "relative path from inside workdir" 1005.mockpbs run1
 [[ ! -e "$W/run1" ]] && ok "relative path removed" || bad "relative path"
 expect_wrm ok     "missing path is skipped"        1005.mockpbs "$W/nope"
-grep -q $'1005.mockpbs\tp1\t'"$W/run1"'$' "$HOME/.agent_gate/workdir_rm.log" && ok "deletions logged" \
+expect_wrm ok     "missing parent inside workdir is skipped" 1005.mockpbs "$W/no_such_step/tmp"
+grep -q $'\tOK\t1005.mockpbs\tp1\t'"$W/run1"'$' "$HOME/.agent_gate/workdir_rm.log" && ok "deletions logged with OK" \
     || bad "workdir_rm.log" "$(cat "$HOME/.agent_gate/workdir_rm.log" 2>&1)"
 
 reset_tree
@@ -490,6 +501,9 @@ WPAT="not inside";      expect_wrm refuse "the workdir with trailing /" 1005.moc
 WPAT="ends in";         expect_wrm refuse "workdir/."                   1005.mockpbs "$W/."
 WPAT="not inside";      expect_wrm refuse "climbing out with .."        1005.mockpbs "$W/../data"
 WPAT="not inside";      expect_wrm refuse "through a symlinked folder"  1005.mockpbs "$W/link_to_data/reads"
+WPAT="not inside";      expect_wrm refuse "missing parent outside workdir" 1005.mockpbs "$P1/data/no_such/file"
+WPAT="not inside";      expect_wrm refuse "missing parent through symlink" 1005.mockpbs "$W/link_to_data/no_such/file"
+WPAT="not inside";      expect_wrm refuse "empty-var prefix (/no_such/tmp)" 1005.mockpbs "/no_such_step/tmp"
 WPAT="empty path";      expect_wrm refuse "empty argument"              1005.mockpbs ""
 WPAT="not inside";      expect_wrm refuse "absolute path elsewhere"     1005.mockpbs "$HOME/secret"
 WPAT="no options";      expect_wrm refuse "rm-style flags"              1005.mockpbs -rf "$W/run1"
@@ -499,10 +513,54 @@ data_intact && [[ -d "$W/run1" && -d "$HOME/secret" ]] && ok "nothing outside th
 expect_wrm ok     "symlink with trailing / removes only the link" 1005.mockpbs "$W/link_to_data/"
 [[ ! -L "$W/link_to_data" ]] && data_intact && ok "link gone, its target intact" || bad "symlink handling" "$(ls -laR "$P1")"
 
+# dangling symlinks and symlink loops inside workdir
+reset_tree
+ln -s "/etc/no_such_dir" "$W/dangling_out"
+ln -s "$W/loop" "$W/loop"
+WPAT="not inside";      expect_wrm refuse "through dangling symlink outside workdir" 1005.mockpbs "$W/dangling_out/foo"
+WPAT="cannot resolve";  expect_wrm refuse "through symlink loop"                     1005.mockpbs "$W/loop/foo"
+expect_wrm ok     "dangling symlink itself removed" 1005.mockpbs "$W/dangling_out"
+expect_wrm ok     "symlink loop itself removed"     1005.mockpbs "$W/loop"
+[[ ! -L "$W/dangling_out" && ! -L "$W/loop" ]] && ok "dangling and loop symlinks removed" || bad "symlink cleanup" "$(ls -la "$W")"
+
 reset_tree
 WPAT="nothing was deleted"; expect_wrm refuse "one bad path stops the whole call" 1005.mockpbs "$W/run1" "$W/../data"
 [[ -d "$W/run1" ]] && ok "good path kept when another is refused" || bad "partial deletion"
+WPAT="nothing was deleted"; expect_wrm refuse "missing outside parent stops the whole call" 1005.mockpbs "$W/run1" "$W/link_to_data/no_such/file"
+[[ -d "$W/run1" ]] && ok "good path kept when missing outside parent is refused" || bad "partial deletion on missing outside parent"
+WPAT="nothing was deleted"; expect_wrm refuse "empty-var prefix stops the whole call" 1005.mockpbs "$W/run1" "/no_such_step/tmp"
+[[ -d "$W/run1" ]] && ok "good path kept when empty-var prefix is refused" || bad "partial deletion on empty-var prefix"
 
+# symlinked workdir itself must be refused
+mkdir -p "$T/outside_target/sub"
+echo keep > "$T/outside_target/sub/precious.txt"
+rm -rf "$W"
+ln -s "$T/outside_target" "$W"
+WPAT="real directory"; expect_wrm refuse "symlinked workdir" 1005.mockpbs "$T/outside_target/sub"
+[[ -f "$T/outside_target/sub/precious.txt" ]] && ok "symlinked workdir target untouched" || bad "symlinked workdir deleted target"
+rm -f "$W"
+
+# read-only protected dir inside workdir: fails rm and logs FAIL (not OK)
+reset_tree
+mkdir -p "$W/protected_dir"
+echo keep > "$W/protected_dir/keep.txt"
+chmod -R a-w "$W/protected_dir"
+: > "$HOME/.agent_gate/workdir_rm.log"
+expect_wrm refuse "protected subdir inside workdir fails rm" 1005.mockpbs "$W/protected_dir"
+[[ -f "$W/protected_dir/keep.txt" ]] && ok "protected subdir intact" || bad "protected subdir deleted"
+grep -q $'\tFAIL\t1005.mockpbs\tp1\t'"$W/protected_dir"'$' "$HOME/.agent_gate/workdir_rm.log" \
+    && ! grep -q $'\tOK\t' "$HOME/.agent_gate/workdir_rm.log" \
+    && ok "failed deletion logged as FAIL" || bad "failed deletion log" "$(cat "$HOME/.agent_gate/workdir_rm.log" 2>&1)"
+chmod -R u+w "$W/protected_dir"
+
+# PBS array subjob matches array entry in ledger, and leading-zero HPORTALC_LEDGER_WAIT works
+reset_tree
+printf '2026-01-01T00:00:00\t1099[].mockpbs\tsha\t%s\n' "$P1/jobs/good.sh" >> "$HOME/.agent_gate/ledger.tsv"
+out="$(cd "$W" && PBS_JOBID='1099[3].mockpbs' HPORTALC_LEDGER_WAIT=00 "$WRM" "$W/run1" 2>&1)"; rc=$?
+[[ $rc -eq 0 && ! -e "$W/run1" ]] && ok "workdir_rm ok: array subjob ID and leading-zero wait" \
+    || bad "array subjob workdir_rm (rc=$rc)" "$out"
+
+reset_tree
 WPAT="not inside";      expect_wrm refuse "p2 job deleting p1 workdir"  1008.mockpbs "$W/run1"
 WPAT="not in the gate's ledger"; expect_wrm refuse "job not in the ledger" 4242.mockpbs "$W/run1"
 WPAT="not in the gate's ledger"; expect_wrm refuse "your non-gate job"     999.mockpbs "$W/run1"
@@ -512,6 +570,8 @@ out="$(cd "$W" && env -u PBS_JOBID "$WRM" "$W/run1" 2>&1)"; rc=$?
 printf '2026-01-01T00:00:00\t777.mockpbs\tsha\t%s\n' "$HOME/agent_jobs/jobs/good.sh" >> "$HOME/.agent_gate/ledger.tsv"
 WPAT="no workdir";      expect_wrm refuse "job from the old top-level jobs/" 777.mockpbs "$W/run1"
 [[ -d "$W/run1" ]] && ok "refused calls deleted nothing" || bad "refused call deleted run1"
+expect_gate allow "jobs" "777.mockpbs	-	jobs/good.sh"
+out="$(gate "jobs p1")"; ! grep -q "777.mockpbs" <<< "$out" && ok "jobs PROJECT excludes legacy top-level entries" || bad "legacy entry leaked into jobs p1" "$out"
 
 # job scripts may call workdir_rm (but plain rm -r stays banned, with a hint)
 cat > "$T/dyn/uses_wrm.sh" <<'EOF'
@@ -525,14 +585,47 @@ EOF
 expect_check_path ok "$T/dyn/uses_wrm.sh" "name=agent_p1_clean"
 out="$("$CHECKER" --config "$CONF" "$TESTS/fixtures/rm_rf.sh" 2>&1)"
 grep -q "HINT: .*workdir_rm\|workdir_rm PATH" <<< "$out" && ok "rm -r rejection suggests workdir_rm" || bad "missing workdir_rm hint" "$out"
+out="$("$CHECKER" --config "$CONF" "$T/dyn/rsync_del_short.sh" 2>&1)"
+grep -q "HINT: .*workdir_rm\|workdir_rm PATH" <<< "$out" && ok "rsync --del rejection suggests workdir_rm" || bad "missing workdir_rm hint on rsync --del" "$out"
+cat > "$T/dyn/find_chmod.sh" <<'EOF'
+#!/bin/bash
+#PBS -N agent_p1_findchmod
+#PBS -l walltime=1:00:00,ncpus=1,mem=1G
+set -euo pipefail
+find "$WORK" -type f -exec chmod 644 {} +
+EOF
+out="$("$CHECKER" --config "$CONF" "$T/dyn/find_chmod.sh" 2>&1)"
+grep -q "denied pattern" <<< "$out" && ! grep -q "workdir_rm" <<< "$out" \
+    && ok "non-delete find+chmod rejection omits workdir_rm hint" || bad "misleading workdir_rm hint" "$out"
+
+# ---------------------------------------------------------------------------
+echo "install.sh and protect_data.sh"
+cp "$CONF" "$CONF.bak"; echo 'PROJECTS=(ok "bad,name")' >> "$CONF"
+out="$("$REPO/hpc/install.sh" --dry-run 2>&1)"; rc=$?
+[[ $rc -ne 0 ]] && grep -q "invalid project name 'bad,name'" <<< "$out" \
+    && ok "install.sh refuses invalid project names in PROJECTS" || bad "install.sh invalid project check (rc=$rc)" "$out"
+mv "$CONF.bak" "$CONF"
+
+PROTECT="$REPO/hpc/protect_data.sh"
+for bad_prot in "$HOME/agent_jobs/projects" "$P1" "$P1/jobs" "$P1/logs" "$W"; do
+    out="$("$PROTECT" "$bad_prot" 2>&1)"; rc=$?
+    [[ $rc -ne 0 ]] && grep -q "refusing to operate" <<< "$out" \
+        && ok "protect_data.sh refuses $(basename "$bad_prot")" || bad "protect_data.sh should refuse $bad_prot (rc=$rc)" "$out"
+done
+for ok_prot in "$P1/data" "$W/run1"; do
+    out="$("$PROTECT" "$ok_prot" 2>&1)"; rc=$?
+    [[ $rc -eq 0 ]] && grep -q "would be made read-only" <<< "$out" \
+        && ok "protect_data.sh allows $(basename "$ok_prot")" || bad "protect_data.sh should allow $ok_prot (rc=$rc)" "$out"
+done
 
 # ---------------------------------------------------------------------------
 echo "hpc_guard.py"
-mkdir -p "$T/proj/hpc_jobs" "$T/proj/scripts"
+mkdir -p "$T/proj/hpc_jobs" "$T/proj/scripts" "$T/proj/jobs"
 cp "$TESTS/fixtures/good.sh" "$T/proj/hpc_jobs/agent_good.sh"
 cp "$TESTS/fixtures/rm_rf.sh" "$T/proj/hpc_jobs/agent_rm.sh"
 cp "$T/dyn/helper_ok.sh" "$T/proj/scripts/helper_ok.sh"
 cp "$T/dyn/helper_bad.sh" "$T/proj/scripts/helper_bad.sh"
+cp "$T/dyn/helper_ok.sh" "$T/proj/jobs/helper_ok.sh"
 cat > "$T/guard.json" <<EOF
 {"agent_alias": "hportalc", "allow_other_hosts": false, "gate_conf": "$CONF", "checker": "$CHECKER"}
 EOF
@@ -566,7 +659,12 @@ expect_hook block "rsync -av hpc_jobs/ hportalc:jobs/"                "agent_rm.
 expect_hook allow "rsync -av hpc_jobs/agent_good.sh hportalc:projects/p1/jobs/"
 expect_hook block "rsync -av hpc_jobs/agent_rm.sh hportalc:projects/p1/jobs/"   "fail the HPC policy"
 expect_hook block "rsync -av scripts/helper_ok.sh hportalc:projects/p1/jobs/"   "fail the HPC policy"
-expect_hook allow "rsync -av scripts/helper_ok.sh hportalc:data/p1/scripts/"
+expect_hook block "rsync -av scripts/helper_ok.sh hportalc:projects/p1/workdir/../jobs/" "fail the HPC policy"
+expect_hook block "rsync -av jobs hportalc:projects/p1/"                       "fail the HPC policy"
+expect_hook allow "rsync -av scripts/helper_ok.sh hportalc:projects/p1/workdir/scripts/"
+expect_hook allow "rsync -av scripts/helper_ok.sh hportalc:projects/p1/workdir/jobs/"
+expect_hook allow "rsync -av scripts/helper_ok.sh hportalc:projects/jobs/workdir/scripts/"
+expect_hook block "rsync -av scripts/helper_ok.sh hportalc:projects/jobs/jobs/" "fail the HPC policy"
 expect_hook block "rsync -av --delete hpc_jobs/agent_good.sh hportalc:jobs/" "--delete"
 expect_hook block "rsync -av --del hpc_jobs/agent_good.sh hportalc:jobs/" "--del"
 expect_hook block "rsync -avL hportalc:jobs/ ./"                      "not allowed"

@@ -210,7 +210,7 @@ parse_resource_list() {   # e.g. "walltime=12:00:00,mem=8G" or "select=2:ncpus=4
     done
 }
 
-check_output_path() {   # -o / -e must stay inside STAGE_DIR (or be relative, which lands in STAGE_DIR/logs)
+check_output_path() {   # -o / -e must stay inside STAGE_DIR (or be relative, which lands in projects/<project>/logs)
     local opt="$1" p="$2"
     if [[ -z "$p" ]]; then
         reject "#PBS $opt requires a path"
@@ -398,7 +398,7 @@ check_logical_line() {
     for pat in ${DENY_PATTERNS[@]+"${DENY_PATTERNS[@]}"}; do
         if [[ "$text" =~ $pat ]]; then
             reject "line $lno matches denied pattern /$pat/: ${text#"${text%%[![:space:]]*}"}"
-            [[ "$text" =~ (^|[^[:alnum:]_.-])(rm|find|unlink)[[:space:]] ]] && delete_hint=1
+            [[ "$pat" =~ (^|[^[:alnum:]_])(rm|unlink|shred|truncate|delete)([^[:alnum:]_]|$) ]] && delete_hint=1
         fi
     done
 }

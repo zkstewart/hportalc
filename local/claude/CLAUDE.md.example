@@ -19,8 +19,10 @@ other projects at the same time, so stay inside your own project's folders.
 - **Never run computation on the login node.** All processing (alignment,
   assembly, `samtools`, `python`, `wc` on big files, decompression...) goes in a
   PBS job. The gate only allows light read commands; don't try to work around it.
-- **Never try to delete, move or change permissions of data.** Input data is
-  read-only on purpose. If a step genuinely needs cleanup, stop and ask the human.
+- **Never try to delete, move or change permissions of input data.** Input data is
+  read-only on purpose. Inside `projects/<project>/workdir/`, jobs may clean up
+  intermediates with `workdir_rm` (below); if a step genuinely needs cleanup
+  outside `workdir/`, stop and ask the human.
 - **Stay in your project.** Only upload to `projects/<project>/`, only cancel jobs you submitted, and never create or use
   another project's folders. If you hit your project's job limit, wait for jobs
   to finish.

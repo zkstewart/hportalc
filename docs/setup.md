@@ -112,7 +112,7 @@ This creates:
 | `~/agent_jobs/projects/<project>/jobs/` | job scripts, one folder per project listed in `PROJECTS` | yes |
 | `~/agent_jobs/projects/<project>/logs/` | PBS stdout/stderr for that project (default output location) | yes |
 | `~/agent_jobs/projects/<project>/workdir/` | job outputs; the only place jobs can delete (with `workdir_rm`) | yes |
-| `~/.agent_gate/` | audit log, job ledger, copies of submitted scripts | no |
+| `~/.agent_gate/` | audit log, job ledger, `workdir_rm` log, copies of submitted scripts | no |
 
 Check the "tools from a NON-login shell" section of the output. Forced commands
 run without your login profile, so `qsub` may not be on `PATH`. If anything shows
@@ -167,7 +167,7 @@ or `-munge`, so set `RRSYNC_OPTS=()`. `agent_gate.sh` still filters
 `--delete`/`--del`/`--remove-source-files` and the `-L`/`-K` symlink-following
 flags itself before invoking `rrsync`. Without `-munge`, the gate also refuses
 uploads that preserve symlinks (`rsync -a`/`-l`), because an uploaded symlink in
-`logs/` could make PBS write job output outside `STAGE_DIR`. In that setup, tell
+`projects/<project>/logs/` could make PBS write job output outside `STAGE_DIR`. In that setup, tell
 the agent to upload with `rsync -rt` instead.
 
 ## 5. [HPC] Review the config
@@ -184,7 +184,7 @@ nano ~/.config/agent_gate/agent_gate.conf
   working directory on `/scratch` where the agent can both upload inputs/scripts
   and download job outputs, point `STAGE_DIR` there, for example
   `/scratch/<HPC_USER>/agent_work` (see [projects.md](projects.md) for the
-  suggested `data/` and `projects/` layout inside it).
+  per-project layout inside it).
   - Make it a **new, dedicated directory**, not a parent of your input data. The
     agent can overwrite any file in `STAGE_DIR` by uploading over it (only
     `--delete` is blocked), so inputs must live outside it, or at least be

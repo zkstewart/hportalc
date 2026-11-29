@@ -92,6 +92,7 @@ On the HPC:
 
 - `~/.agent_gate/gate.log`: one line per request: time, client IP, ALLOW/DENY/FAIL, the command, details.
 - `~/.agent_gate/ledger.tsv`: every submitted job: time, job ID, script SHA-256, path.
+- `~/.agent_gate/workdir_rm.log`: every `workdir_rm` deletion attempt: time, OK/FAIL, job ID, project, resolved path.
 - `~/.agent_gate/submitted/<jobid>.sh`: an exact copy of each script as it was submitted.
 
 Locally, Claude Code keeps its own transcript of every command it ran.

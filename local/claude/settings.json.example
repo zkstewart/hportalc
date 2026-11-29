@@ -2,7 +2,7 @@
   "permissions": {
     "allow": [
       "Bash(ssh hportalc help)",
-      "Bash(ssh hportalc jobs)",
+      "Bash(ssh hportalc jobs:*)",
       "Bash(ssh hportalc check:*)",
       "Bash(ssh hportalc qstat:*)",
       "Bash(ssh hportalc ls:*)",

@@ -51,6 +51,21 @@ for d in "$@"; do
             echo "refusing to operate on $real directly; name a specific data directory" >&2
             exit 2 ;;
     esac
+    if [[ -n "$STAGE_REAL" ]]; then
+        if [[ "$real" == "$STAGE_REAL/projects" ]]; then
+            echo "refusing to operate on $real directly; protect projects/<project>/data instead" >&2
+            exit 2
+        elif [[ "$real" == "$STAGE_REAL/projects/"* ]]; then
+            rel="${real#"$STAGE_REAL/projects/"}"
+            proj="${rel%%/*}"
+            sub="${rel#"$proj"}"
+            case "$sub" in
+                ""|/jobs|/logs|/workdir)
+                    echo "refusing to operate on $real directly (jobs/, logs/ and workdir/ must stay writable); protect projects/$proj/data or a specific output folder inside workdir/ instead" >&2
+                    exit 2 ;;
+            esac
+        fi
+    fi
     case "$mode" in
         dry)
             n_writable=$(find "$real" -writable -printf . 2>/dev/null | wc -c)

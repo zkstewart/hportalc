@@ -29,6 +29,7 @@ Config: hpc_guard.json next to this file, or the path in $HPC_GUARD_CONFIG.
 import glob
 import json
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -274,19 +275,32 @@ def parse_rsync_args(args):
 
 
 def expand_local_sources(sources, cwd):
-    """Expand local paths and shell globs relative to cwd."""
+    """Expand local paths and shell globs relative to cwd.
+
+    Returns (Path, contents_only) pairs where contents_only is True when rsync
+    copies a directory's contents directly rather than creating a subdir for it.
+    """
     expanded = []
     for src in sources:
+        contents_only = src.endswith("/") or src in {".", ".."} or src.endswith("/.")
         s = os.path.expanduser(src)
         if not os.path.isabs(s):
             s = str(cwd / s)
         if any(ch in s for ch in "*?["):
             matches = sorted(glob.glob(s))
             for m in matches:
-                expanded.append(Path(m))
+                expanded.append((Path(m), contents_only or m.endswith("/")))
         else:
-            expanded.append(Path(s))
+            expanded.append((Path(s), contents_only))
     return expanded
+
+
+def is_jobs_remote_path(remote_path):
+    """Return True if remote_path lands under projects/<project>/jobs/ (or legacy jobs/)."""
+    norm = posixpath.normpath(remote_path).lstrip("/")
+    if norm == ".":
+        return False
+    return re.match(r"^(projects/[^/]+/)?jobs(/|$)", norm) is not None
 
 
 def check_rsync(args, cfg, cwd):
@@ -310,23 +324,27 @@ def check_rsync(args, cfg, cwd):
         block("rsync --del/--delete/--remove-source-files are not allowed (the gate refuses them too)")
 
     dest_path = dest.split(":", 1)[1].lstrip("/")
-    # projects/<project>/jobs/... (or any path with a jobs/ component) holds job scripts
-    is_jobs_dest = re.search(r"(^|/)jobs(/|$)", dest_path) is not None
     job_prefix = cfg.get("job_name_prefix", "agent_")
 
     full_scripts = []
     helper_scripts = []
-    for p in expand_local_sources(positional[:-1], cwd):
-        candidates = []
+    for p, contents_only in expand_local_sources(positional[:-1], cwd):
         if p.is_file() and p.suffix == ".sh":
-            candidates.append(p)
-        elif p.is_dir():
-            candidates.extend(sorted(p.rglob("*.sh")))
-        for c in candidates:
-            if is_jobs_dest or c.name.startswith(job_prefix):
-                full_scripts.append(c)
+            remote_path = (dest_path + p.name) if (not dest_path or dest_path.endswith("/")) else dest_path
+            if is_jobs_remote_path(remote_path) or p.name.startswith(job_prefix):
+                full_scripts.append(p)
             else:
-                helper_scripts.append(c)
+                helper_scripts.append(p)
+        elif p.is_dir():
+            for c in sorted(p.rglob("*.sh")):
+                rel = c.relative_to(p).as_posix()
+                if not contents_only:
+                    rel = f"{p.name}/{rel}"
+                remote_path = posixpath.join(dest_path, rel) if dest_path else rel
+                if is_jobs_remote_path(remote_path) or c.name.startswith(job_prefix):
+                    full_scripts.append(c)
+                else:
+                    helper_scripts.append(c)
 
     run_checker(full_scripts, cfg, content_only=False)
     run_checker(helper_scripts, cfg, content_only=True)

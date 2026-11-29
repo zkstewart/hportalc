@@ -23,13 +23,16 @@
 # finds inside them without following them.
 #
 # All paths are checked before anything is deleted: if any one is refused,
-# nothing is removed. Paths that don't exist are skipped (like rm -f).
+# nothing is removed. Paths that don't exist are skipped (like rm -f) if they
+# would be inside the workdir, and refused if they would be outside it. The
+# workdir itself must be a real directory, not a symlink.
 # Each deletion is logged to $STATE_DIR/workdir_rm.log.
 #
 # This guards against mistakes (an empty variable, a wrong "..", a symlink), not
 # against a script deliberately deleting files some other way.
 
 set -uo pipefail
+umask 077
 
 die() { echo "workdir_rm: $*" >&2; exit 2; }
 
@@ -61,7 +64,11 @@ ledger_script() {   # script path the gate recorded for job number $num
 # The gate appends to the ledger right after qsub returns, so a job that starts
 # instantly may get here first: wait briefly for its entry.
 wait_s="${HPORTALC_LEDGER_WAIT:-60}"
-[[ "$wait_s" =~ ^[0-9]+$ ]] || wait_s=60
+if [[ "$wait_s" =~ ^[0-9]+$ ]]; then
+    wait_s=$((10#$wait_s))
+else
+    wait_s=60
+fi
 script=""
 while :; do
     script="$(ledger_script)" && break
@@ -72,11 +79,18 @@ done
 
 rel="${script#"$STAGE_DIR/projects/"}"
 project="${rel%%/*}"
-[[ "$rel" != "$script" && "$rel" == "$project/jobs/"* && -n "$project" ]] \
+[[ "$rel" != "$script" && "$rel" == "$project/jobs/"* && "$project" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$ ]] \
     || die "job $jobid was not submitted from projects/<project>/jobs/, so it has no workdir"
 
-workdir="$(readlink -e -- "$STAGE_DIR/projects/$project/workdir")" \
-    || die "workdir for project $project does not exist ($STAGE_DIR/projects/$project/workdir)"
+expected_workdir="$STAGE_DIR/projects/$project/workdir"
+[[ -e "$expected_workdir" || -L "$expected_workdir" ]] \
+    || die "workdir for project $project does not exist ($expected_workdir)"
+[[ -d "$expected_workdir" && ! -L "$expected_workdir" ]] \
+    || die "workdir for project $project must be a real directory, not a symlink or file ($expected_workdir)"
+workdir="$(readlink -e -- "$expected_workdir")" \
+    || die "workdir for project $project does not exist ($expected_workdir)"
+[[ "$workdir" == "$expected_workdir" ]] \
+    || die "workdir for project $project resolves to $workdir instead of $expected_workdir"
 case "$workdir" in
     /|"$(readlink -m -- "$HOME")"|"$STAGE_DIR") die "workdir for project $project resolves to $workdir, which is too broad" ;;
 esac
@@ -92,6 +106,11 @@ for arg in "$@"; do
     parent="${trimmed%/*}"; [[ -n "$parent" ]] || parent="/"
     [[ "$base" != "." && "$base" != ".." ]] || die "refusing $arg: ends in . or .."
     if ! rparent="$(readlink -e -- "$parent")"; then
+        mparent="$(readlink -m -- "$parent")" \
+            || die "refusing $arg: cannot resolve parent path (nothing was deleted)"
+        mtarget="${mparent%/}/$base"
+        [[ "$mtarget" == "$workdir"/* ]] \
+            || die "refusing $arg: it resolves to $mtarget, which is not inside $workdir (nothing was deleted)"
         echo "workdir_rm: skipping $arg (does not exist)" >&2
         continue
     fi
@@ -108,11 +127,15 @@ done
 # Pass 2: delete.
 status=0
 for target in ${targets[@]+"${targets[@]}"}; do
+    res=OK
     if [[ -L "$target" ]]; then
-        rm -f -- "$target" || status=1          # the link only, never its target
+        rm -f -- "$target" || { res=FAIL; status=1; }   # the link only, never its target
     else
-        rm -rf --one-file-system -- "$target" || status=1
+        rm -rf --one-file-system -- "$target" || { res=FAIL; status=1; }
     fi
-    printf '%s\t%s\t%s\t%s\n' "$(date -Is)" "$jobid" "$project" "$target" >> "$STATE_DIR/workdir_rm.log" 2>/dev/null || true
+    log_target="${target//$'\r'/ }"
+    log_target="${log_target//$'\n'/ }"
+    log_target="${log_target//$'\t'/ }"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$res" "$jobid" "$project" "$log_target" >> "$STATE_DIR/workdir_rm.log" 2>/dev/null || true
 done
 exit "$status"

@@ -110,9 +110,11 @@ MAX_TAIL_LINES=2000
 # can always obfuscate. Read-only permissions on your data are the real backstop
 # (see docs/threat-model.md).
 #
-# Note: `rm -f` is blocked along with `rm -r`/`-R`. For optional single-file
-# cleanup under `set -euo pipefail`, use `rm tmp.txt || true`, and put large
-# temporary intermediates in $TMPDIR / $PBS_JOBFS so PBS cleans them up on exit.
+# Note: `rm -f` is blocked along with `rm -r`/`-R`. To delete files or folders
+# inside a project's workdir/, jobs can call ~/.local/share/hportalc/bin/workdir_rm
+# (see docs/projects.md). For optional single-file cleanup under `set -euo pipefail`,
+# use `rm tmp.txt || true`, and put large temporary intermediates in $TMPDIR /
+# $PBS_JOBFS so PBS cleans them up on exit.
 DENY_PATTERNS=(
     '(^|[^[:alnum:]_.-])rm[[:space:]]+([^;|&]*[[:space:]])?(-[[:alnum:]]*[rRf]|--recursive|--force)([[:space:];|&]|$)'   # recursive/forced rm (any arg position)
     '(^|[^[:alnum:]_.-])(chmod|chown|chgrp|setfacl|chattr)([[:space:];|&]|$)'                                             # could undo read-only protection

@@ -72,7 +72,7 @@ See [docs/threat-model.md](docs/threat-model.md) for what this does **not** prot
 2. [docs/setup.md](docs/setup.md): **human, step by step on the PC and the HPC**: SSH aliases and the agent key, installing the gate, protecting data, Claude Code settings and hook.
 3. [local/claude/CLAUDE.md.example](local/claude/CLAUDE.md.example): **agent side**: the workflow the agent follows.
 4. [docs/rollout-plan.md](docs/rollout-plan.md): questions for HPC admins and a staged test plan.
-5. [docs/projects.md](docs/projects.md): the `data/` and `projects/` layout, per-project job limits, and running several agent sessions at once.
+5. [docs/projects.md](docs/projects.md): the per-project layout (`jobs/`, `logs/`, `workdir/`, `data/`), `workdir_rm`, per-project job limits, and running several agent sessions at once.
 6. [docs/worked-example.md](docs/worked-example.md): a full round trip: run a job, download outputs, upload derived files, run a second job.
 
 ## What the agent's session looks like

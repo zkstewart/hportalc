@@ -36,6 +36,8 @@ declare -p PROJECTS >/dev/null 2>&1 || PROJECTS=()
 : "${MAX_ACTIVE_JOBS_PER_PROJECT:=5}"
 [[ "$MAX_ACTIVE_JOBS" =~ ^[0-9]+$ && "$MAX_ACTIVE_JOBS_PER_PROJECT" =~ ^[0-9]+$ ]] \
     || die_config "MAX_ACTIVE_JOBS and MAX_ACTIVE_JOBS_PER_PROJECT must be whole numbers"
+MAX_ACTIVE_JOBS=$((10#$MAX_ACTIVE_JOBS))
+MAX_ACTIVE_JOBS_PER_PROJECT=$((10#$MAX_ACTIVE_JOBS_PER_PROJECT))
 PROJECT_NAME_RE='^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$'
 for p in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
     [[ "$p" =~ $PROJECT_NAME_RE ]] \
@@ -47,6 +49,7 @@ STATE_DIR="$(readlink -m -- "$STATE_DIR")" || die_config "cannot resolve STATE_D
 HOME_REAL="$(readlink -m -- "$HOME")"
 CONF_REAL="$(readlink -m -- "$CONF")"
 SSH_REAL="$(readlink -m -- "$HOME/.ssh")"
+HELPER_REAL="$(readlink -m -- "$HOME/.local/share/hportalc")"
 
 is_under() { [[ "$1" == "$2" || "$1" == "${2%/}"/* ]]; }   # ${2%/}: so that "/" works
 
@@ -60,10 +63,11 @@ for root in /home /scratch "/scratch/$USER_NAME"; do
     [[ "$STAGE_DIR" != "$(readlink -m -- "$root")" ]] \
         || die_config "STAGE_DIR must be a dedicated subdirectory, not $root itself (e.g. $root/agent_work)"
 done
-! is_under "$STATE_DIR" "$STAGE_DIR" || die_config "STATE_DIR must not be inside STAGE_DIR"
-! is_under "$CONF_REAL" "$STAGE_DIR" || die_config "agent_gate.conf must not be inside STAGE_DIR"
-! is_under "$SELF_DIR" "$STAGE_DIR"  || die_config "gate binaries must not be inside STAGE_DIR"
-! is_under "$SSH_REAL" "$STAGE_DIR"  || die_config "~/.ssh must not be inside STAGE_DIR"
+! is_under "$STATE_DIR" "$STAGE_DIR"   || die_config "STATE_DIR must not be inside STAGE_DIR"
+! is_under "$CONF_REAL" "$STAGE_DIR"   || die_config "agent_gate.conf must not be inside STAGE_DIR"
+! is_under "$SELF_DIR" "$STAGE_DIR"    || die_config "gate binaries must not be inside STAGE_DIR"
+! is_under "$HELPER_REAL" "$STAGE_DIR" || die_config "hportalc helper binaries must not be inside STAGE_DIR"
+! is_under "$SSH_REAL" "$STAGE_DIR"    || die_config "~/.ssh must not be inside STAGE_DIR"
 
 PROJECTS_DIR="$STAGE_DIR/projects"
 mkdir -p "$STATE_DIR/submitted" "$PROJECTS_DIR" || die_config "cannot create directories"
@@ -143,7 +147,7 @@ project_of() {   # project_of REALPATH: the project a job script belongs to (pro
     local rel="${1#"$PROJECTS_DIR"/}" p
     [[ "$rel" != "$1" ]] || return 1
     p="${rel%%/*}"
-    [[ "$rel" == "$p/jobs/"* ]] || return 1
+    [[ -n "$p" && "$rel" == "$p/jobs/"* ]] || return 1
     printf '%s\n' "$p"
 }
 
@@ -185,7 +189,7 @@ check_rsync_server_args() {
         esac
     done
     # Without rrsync -munge (e.g. old Perl rrsync with RRSYNC_OPTS=()), an uploaded
-    # symlink such as logs/agent_x.o1234 -> ~/.bashrc would make PBS write job
+    # symlink such as projects/<project>/logs/agent_x.o1234 -> ~/.bashrc would make PBS write job
     # output through it. Refuse symlink-preserving uploads in that case.
     if (( ! sender && keeps_links )) && ! in_list -munge ${RRSYNC_OPTS[@]+"${RRSYNC_OPTS[@]}"}; then
         deny "symlink-preserving uploads need rrsync -munge, which is not enabled here; upload with 'rsync -rt' instead of 'rsync -a'"

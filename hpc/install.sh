@@ -69,6 +69,13 @@ stage_existed=0
 [[ -d "$STAGE_DIR" ]] && stage_existed=1
 run mkdir -p "$STAGE_DIR/projects" "$STATE_DIR/submitted"
 declare -p PROJECTS >/dev/null 2>&1 || PROJECTS=()
+PROJECT_NAME_RE='^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$'
+for p in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
+    if ! [[ "$p" =~ $PROJECT_NAME_RE ]]; then
+        echo "install.sh: invalid project name '$p' in $CONF (must be 1-40 chars of [A-Za-z0-9_.-], starting with a letter or digit)" >&2
+        exit 2
+    fi
+done
 for p in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
     run mkdir -p "$STAGE_DIR/projects/$p/jobs" "$STAGE_DIR/projects/$p/logs" "$STAGE_DIR/projects/$p/workdir"
 done
@@ -101,7 +108,7 @@ Next steps (by hand):
 
    Optionally restrict where it can connect from by adding  from="YOUR.PUBLIC.IP"  before command=.
 
-2. Review $CONF (limits, READ_ROOTS, absolute PBS paths if any were MISSING above).
+2. Review $CONF (PROJECTS, limits, READ_ROOTS, absolute PBS paths if any were MISSING above).
 
 3. Protect your input data:  $REPO/hpc/protect_data.sh DIR...   (dry run by default)
 
