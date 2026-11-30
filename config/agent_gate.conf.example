@@ -156,3 +156,21 @@ RUN_CPU_SECONDS=60            # per process
 RUN_MEM_GB=4                  # address space per process
 RUN_MAX_OUTPUT_BYTES=1048576  # stdout+stderr returned to the agent
 RUN_LOGIN_SHELL=1             # 1 = bash -l, so PATH/modules from your profile are available
+# TMPDIR inside `run` is projects/PROJECT/workdir/.tmp (sort, Python's tempfile
+# and Java then work without flags; /tmp is not writable in the sandbox).
+#
+# Output lines from `run` matching any of these extended regexes are dropped:
+# noise a site's login profile prints in every login shell, which the agent
+# would otherwise filter by hand on every command. Keep each pattern specific;
+# an empty pattern is refused, since it would drop every line. Job logs are not
+# filtered. The examples are QUT aqua's: the three "Permission denied" lines from
+# /etc/profile.d/ssh-oscar.sh (the sandbox stops it touching the SSH folder),
+# and the login banner. Set RUN_OUTPUT_FILTER=() to see everything.
+RUN_OUTPUT_FILTER=(
+    'ssh-oscar\.sh'
+    'id_rsa\.pub'
+    'authorized_keys'
+    '^\+ =+ \+$'
+    '^\* .* \*$'
+    '^\+ -+ Please login using your QUT Access Username and Password -+ \+$'
+)

@@ -45,6 +45,7 @@ declare -p PROJECTS >/dev/null 2>&1 || PROJECTS=()
 declare -p SANDBOX_NET_PORTS >/dev/null 2>&1 || SANDBOX_NET_PORTS=()
 declare -p SANDBOX_JOB_WRITE_EXTRA >/dev/null 2>&1 || SANDBOX_JOB_WRITE_EXTRA=()
 declare -p SANDBOX_READ_ROOTS >/dev/null 2>&1 || SANDBOX_READ_ROOTS=()
+declare -p RUN_OUTPUT_FILTER >/dev/null 2>&1 || RUN_OUTPUT_FILTER=()
 [[ "$ENABLE_RUN" == [01] && "$RUN_LOGIN_SHELL" == [01] ]] \
     || die_config "ENABLE_RUN and RUN_LOGIN_SHELL must be 0 or 1"
 (( ${#SANDBOX_READ_ROOTS[@]} )) \
@@ -55,6 +56,11 @@ for v in SANDBOX_MIN_ABI RUN_TIMEOUT_SECONDS RUN_CPU_SECONDS RUN_MEM_GB RUN_MAX_
 done
 for v in ${SANDBOX_NET_PORTS[@]+"${SANDBOX_NET_PORTS[@]}"}; do
     [[ "$v" =~ ^[0-9]+$ ]] && (( 10#$v > 0 && 10#$v < 65536 )) || die_config "SANDBOX_NET_PORTS: bad port '$v'"
+done
+for v in ${RUN_OUTPUT_FILTER[@]+"${RUN_OUTPUT_FILTER[@]}"}; do
+    [[ -n "$v" ]] || die_config "RUN_OUTPUT_FILTER: empty pattern (it would drop every line)"
+    rc=0; grep -E -e "$v" </dev/null >/dev/null 2>&1 || rc=$?
+    (( rc <= 1 )) || die_config "RUN_OUTPUT_FILTER: bad extended regex '$v'"
 done
 [[ "$MAX_ACTIVE_JOBS" =~ ^[0-9]+$ && "$MAX_ACTIVE_JOBS_PER_PROJECT" =~ ^[0-9]+$ ]] \
     || die_config "MAX_ACTIVE_JOBS and MAX_ACTIVE_JOBS_PER_PROJECT must be whole numbers"
@@ -238,7 +244,9 @@ sandbox_cmd() {
     else
         SB+=(--cpu-seconds "$RUN_CPU_SECONDS" --mem-bytes "$(( RUN_MEM_GB * 1024 * 1024 * 1024 ))")
     fi
-    SB+=(--cache-dir "$wd/.cache")
+    # .tmp is TMPDIR for run, and for a job whose own TMPDIR is unset or not writable;
+    # sandbox_exec also points Java's temporary folder at TMPDIR.
+    SB+=(--cache-dir "$wd/.cache" --tmp-dir "$wd/.tmp")
     # Readable: the configured system/tool folders, what ls/cat may already show
     # (STAGE_DIR and READ_ROOTS), and a job's own stored script. Nothing else.
     # sandbox_exec skips paths missing on the node it runs on.
@@ -321,9 +329,15 @@ if [[ "$VERB" == run ]]; then
     # multithreaded libraries grow per core: keep them to one thread unless set.
     export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}" OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}" \
            MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
+    # Lines matching RUN_OUTPUT_FILTER (site login-profile noise) are dropped.
+    filter=(cat)
+    if (( ${#RUN_OUTPUT_FILTER[@]} )); then
+        filter=(grep -a -v -E)
+        for v in "${RUN_OUTPUT_FILTER[@]}"; do filter+=(-e "$v"); done
+    fi
     set +o pipefail
     timeout -k 5 "$RUN_TIMEOUT_SECONDS" nice -n 19 "${SB[@]}" -- "${shell[@]}" "$rest" 8>&- 2>&1 </dev/null \
-        | head -c "$RUN_MAX_OUTPUT_BYTES"
+        | "${filter[@]}" | head -c "$RUN_MAX_OUTPUT_BYTES"
     rc="${PIPESTATUS[0]}"
     case "$rc" in
         124)     echo "agent_gate: run stopped after ${RUN_TIMEOUT_SECONDS}s (RUN_TIMEOUT_SECONDS)" >&2 ;;
@@ -372,6 +386,7 @@ Relative paths are relative to $STAGE_DIR.
 Projects (P): ${PROJECTS[*]:-(none configured)}
 Read roots: ${roots_display[*]}
 Sandbox: jobs and run write only in projects/P/workdir (jobs also \$TMPDIR); jobs reach TCP ports ${SANDBOX_NET_PORTS[*]:-none} only, run none
+         TMPDIR is projects/P/workdir/.tmp for run (and for jobs without a writable \$TMPDIR); Java follows TMPDIR
 Limits: name ${JOB_NAME_PREFIX}*, <= ${MAX_NCPUS:-?} cpus, <= ${MAX_MEM_GB:-?}G mem, <= ${MAX_WALLTIME_HOURS:-?}h walltime,
         <= $MAX_ACTIVE_JOBS_PER_PROJECT active jobs per project$( (( MAX_ACTIVE_JOBS > 0 )) && printf ', <= %s in total' "$MAX_ACTIVE_JOBS")
 EOF

@@ -23,6 +23,14 @@ Options:
   --mem-bytes N       RLIMIT_AS for the command (each process)
   --cache-dir DIR     set XDG_CACHE_HOME and MPLCONFIGDIR to DIR when they are unset
                       (DIR is created; it must be inside a writable dir)
+  --tmp-dir DIR       set TMPDIR to DIR unless TMPDIR already names a folder the
+                      command may write (DIR is created; it must be inside a
+                      writable dir)
+
+Java ignores TMPDIR and writes its temporary files to /tmp, which the sandbox
+refuses. Whenever TMPDIR is writable, -Djava.io.tmpdir=$TMPDIR is added to
+JAVA_TOOL_OPTIONS (unless it already sets java.io.tmpdir), so Java follows TMPDIR.
+Java then prints "Picked up JAVA_TOOL_OPTIONS" on stderr, which is harmless.
 
 The restriction applies to the command and everything it starts, and cannot be
 lifted from inside. /dev stays writable (for /dev/null, /dev/shm, ttys). With ABI
@@ -81,10 +89,11 @@ def landlock_abi():
 
 def parse(argv):
     o = dict(write=[], write_env=[], read=[], ports=[], min_abi=1,
-             cpu=None, mem=None, cache=None, cmd=None)
+             cpu=None, mem=None, cache=None, tmp=None, cmd=None)
     i = 0
     takes = {"--write": "write", "--write-env": "write_env", "--read": "read", "--connect-port": "ports",
-             "--min-abi": "min_abi", "--cpu-seconds": "cpu", "--mem-bytes": "mem", "--cache-dir": "cache"}
+             "--min-abi": "min_abi", "--cpu-seconds": "cpu", "--mem-bytes": "mem", "--cache-dir": "cache",
+             "--tmp-dir": "tmp"}
     while i < len(argv):
         a = argv[i]
         if a == "--":
@@ -166,13 +175,31 @@ def main():
     if o["read"] and not reads:
         die("none of the --read paths exist here")
 
+    def inside(path):
+        return any(path == w or path.startswith(w.rstrip("/") + "/") for w in writes)
+
     if o["cache"]:
         c = os.path.realpath(o["cache"])
-        if not any(c == w or c.startswith(w.rstrip("/") + "/") for w in writes):
+        if not inside(c):
             die(f"--cache-dir {o['cache']} is not inside a writable directory")
         os.makedirs(c, exist_ok=True)
         os.environ.setdefault("XDG_CACHE_HOME", c)
         os.environ.setdefault("MPLCONFIGDIR", os.path.join(c, "matplotlib"))
+
+    cur = os.environ.get("TMPDIR", "")
+    tmp_ok = bool(cur) and os.path.isdir(cur) and inside(os.path.realpath(cur))
+    if o["tmp"]:
+        t = os.path.realpath(o["tmp"])
+        if not inside(t):
+            die(f"--tmp-dir {o['tmp']} is not inside a writable directory")
+        if not tmp_ok:
+            os.makedirs(t, exist_ok=True)
+            os.environ["TMPDIR"] = t
+            tmp_ok = True
+    if tmp_ok:
+        jto = os.environ.get("JAVA_TOOL_OPTIONS", "")
+        if "java.io.tmpdir" not in jto:
+            os.environ["JAVA_TOOL_OPTIONS"] = (jto + " " if jto else "") + "-Djava.io.tmpdir=" + os.environ["TMPDIR"]
 
     write_rights = WRITE_FILE | REMOVE_DIR | REMOVE_FILE | MAKE_ALL | REFER | TRUNCATE
     handled_fs = write_rights | (READ_RIGHTS if reads else 0)

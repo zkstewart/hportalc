@@ -56,6 +56,25 @@ login-profile tools are on `PATH` as before. `XDG_CACHE_HOME` and
 directory isn't writable. Tools that insist on writing to `~` print a warning or
 fail. Add a folder to `SANDBOX_JOB_WRITE_EXTRA` only if you must.
 
+**Temporary files.** `/tmp` is not writable. A job keeps the scheduler's
+`$TMPDIR` (writable through `--write-env TMPDIR`); `run`, and a job whose
+`$TMPDIR` is unset or not writable, get `<workdir>/.tmp` instead (`--tmp-dir`).
+So `sort`, Python's `tempfile` and the like work without flags. Java ignores
+`TMPDIR` and uses `/tmp`, so `sandbox_exec` adds `-Djava.io.tmpdir=$TMPDIR` to
+`JAVA_TOOL_OPTIONS` unless that already sets `java.io.tmpdir`. Java then prints
+`Picked up JAVA_TOOL_OPTIONS: ...` on stderr, which is harmless. (Without this,
+a Java tool that writes temporary files fails with `java.io.IOException:
+Permission denied` from `File.createTempFile`.)
+A login profile that sets `TMPDIR` itself overrides this; unset it there, or set
+it again in the job.
+
+**Login-profile noise.** A site profile can print the same lines in every login
+shell (on aqua, three `ssh-oscar.sh ... Permission denied` lines, since the
+sandbox stops it touching the SSH folder, and a login banner). `run` drops
+output lines matching `RUN_OUTPUT_FILTER` (extended regexes in
+`agent_gate.conf`; empty by default, aqua's patterns in the example). Job logs
+are not filtered.
+
 ## Requirements and checks
 
 - Landlock ABI **4 or newer** (Linux 6.7, or a distribution kernel with it

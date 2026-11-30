@@ -391,7 +391,7 @@ for bad_stage in '$HPC_HOME' '$(dirname "$HPC_HOME")' '/' '/scratch' '/scratch/$
     mv "$CONF.bak" "$CONF"
 done
 for bad_conf in 'SANDBOX_READ_ROOTS=()' 'SANDBOX_NET_PORTS=(0)' 'SANDBOX_NET_PORTS=(70000)' 'SANDBOX_NET_PORTS=(abc)' \
-                'ENABLE_RUN=2' 'RUN_LOGIN_SHELL=yes' 'RUN_TIMEOUT_SECONDS=abc'; do
+                'ENABLE_RUN=2' 'RUN_LOGIN_SHELL=yes' 'RUN_TIMEOUT_SECONDS=abc' "RUN_OUTPUT_FILTER=('')" "RUN_OUTPUT_FILTER=('(')"; do
     cp "$CONF" "$CONF.bak"; echo "$bad_conf" >> "$CONF"
     expect_gate deny "help" "configuration error"
     mv "$CONF.bak" "$CONF"
@@ -537,6 +537,13 @@ EOF
     expect_gate deny  "run ../p1 ls"                                     "usage: run"
     expect_gate deny  $'run p1 echo a\nid'                               "multi-line"
     expect_gate deny  "run p1 exit 3"                                    ""
+    expect_gate allow "run p1 echo \$TMPDIR"                             "^$W/.tmp$"
+    expect_gate allow "run p1 /usr/bin/python3 -c 'import tempfile; print(tempfile.mkstemp()[1])'"  "^$W/.tmp/"
+    expect_gate allow "run p1 seq 1 30000 | sort -S 4K -nr | head -n 1"  "^30000$"
+    cp "$CONF" "$CONF.bak"; printf '%s\n' "RUN_OUTPUT_FILTER=('^noise: ' 'oscar\\.sh')" >> "$CONF"
+    out="$(gate "run p1 echo 'noise: profile'; echo '/etc/profile.d/oscar.sh: x'; echo kept; echo 'not noise: kept too'")"
+    [[ "$out" == $'kept\nnot noise: kept too' ]] && ok "RUN_OUTPUT_FILTER drops matching run output lines only" || bad "RUN_OUTPUT_FILTER" "$out"
+    mv "$CONF.bak" "$CONF"
     cp "$CONF" "$CONF.bak"; printf 'RUN_TIMEOUT_SECONDS=2\nRUN_MAX_OUTPUT_BYTES=100\n' >> "$CONF"
     expect_gate deny  "run p1 sleep 30"                                  "stopped after 2s"
     n="$(gate "run p1 yes | head -c 5000" | wc -c)"
@@ -623,7 +630,16 @@ EOF
     [[ "$out" == /kept ]] && ok "--cache-dir keeps an existing XDG_CACHE_HOME" || bad "--cache-dir override" "$out"
     out="$(TMPDIR="$HOME" python3 -I "$SBX" --write "$W" --write-env TMPDIR -- bash -c "echo x > \"$HOME/tmpdir_home\"" 2>&1)"
     [[ ! -e "$HOME/tmpdir_home" ]] && ok "--write-env refuses \$HOME as a writable folder" || bad "--write-env \$HOME" "$out"
-    for args in "--cache-dir $HOME/.cache" "--write / " "--read /" "--connect-port 0" "--connect-port 65536" "--connect-port abc" "--bogus"; do
+    out="$(env -u TMPDIR -u JAVA_TOOL_OPTIONS python3 -I "$SBX" --write "$W" --tmp-dir "$W/.tmp" -- bash -c 'echo "$TMPDIR|$JAVA_TOOL_OPTIONS"' 2>&1)"
+    [[ "$out" == "$W/.tmp|-Djava.io.tmpdir=$W/.tmp" && -d "$W/.tmp" ]] && ok "--tmp-dir sets TMPDIR when unset, and Java follows it" || bad "--tmp-dir unset" "$out"
+    out="$(env -u JAVA_TOOL_OPTIONS TMPDIR=/tmp python3 -I "$SBX" --write "$W" --tmp-dir "$W/.tmp" -- bash -c 'echo "$TMPDIR"' 2>&1)"
+    [[ "$out" == "$W/.tmp" ]] && ok "--tmp-dir replaces a TMPDIR the sandbox cannot write" || bad "--tmp-dir unwritable" "$out"
+    mkdir -p "$T/jobtmp2"
+    out="$(env -u JAVA_TOOL_OPTIONS TMPDIR="$T/jobtmp2" python3 -I "$SBX" --write "$W" --write-env TMPDIR --tmp-dir "$W/.tmp" -- bash -c 'echo "$TMPDIR|$JAVA_TOOL_OPTIONS"' 2>&1)"
+    [[ "$out" == "$T/jobtmp2|-Djava.io.tmpdir=$T/jobtmp2" ]] && ok "--tmp-dir keeps a writable TMPDIR (a job's), and Java follows it" || bad "--tmp-dir writable" "$out"
+    out="$(JAVA_TOOL_OPTIONS='-Xss1m -Djava.io.tmpdir=/mine' TMPDIR="$T/jobtmp2" python3 -I "$SBX" --write "$W" --write-env TMPDIR -- bash -c 'echo "$JAVA_TOOL_OPTIONS"' 2>&1)"
+    [[ "$out" == "-Xss1m -Djava.io.tmpdir=/mine" ]] && ok "an existing java.io.tmpdir setting is kept" || bad "java.io.tmpdir override" "$out"
+    for args in "--tmp-dir $HOME/tmp" "--cache-dir $HOME/.cache" "--write / " "--read /" "--connect-port 0" "--connect-port 65536" "--connect-port abc" "--bogus"; do
         out="$(python3 -I "$SBX" --write "$W" $args -- true 2>&1)"; rc=$?
         (( rc != 0 )) && grep -q "sandbox_exec:" <<< "$out" && ok "sandbox_exec refuses $args" || bad "sandbox_exec accepted $args (rc=$rc)" "$out"
     done
