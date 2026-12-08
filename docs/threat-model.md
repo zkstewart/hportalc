@@ -16,7 +16,7 @@ when blocked, so the important limits are enforced outside the agent's control.
 | A job writing outside its project through PBS | PBS writes `-o`/`-e` files itself, outside the sandbox, so `#PBS -o`/`-e` are rejected; output always goes to `projects/<project>/logs/` | |
 | Oversized or runaway jobs | `check_job_script.sh` caps (cpus, mem, walltime, arrays) | Max active jobs per project (only projects you list can submit); every submission logged with a copy of the script |
 | Agent touching *your* jobs | `qdel` only accepts job IDs in the gate's ledger | Job name prefix `agent_` makes agent jobs obvious in `qstat` |
-| Agent using your personal key or alias | `IdentitiesOnly`/`IdentityAgent none` on the alias; separate ControlPath | Claude Code deny rules for `~/.ssh/**`, `ssh hpc`, `ssh-add`; hook blocks other hosts and ssh options |
+| Agent using your personal key or alias | `IdentitiesOnly`/`IdentityAgent none` on the alias; separate ControlPath | Local deny rules (Claude Code `settings.json` or Antigravity `hpc_guard_agy.py`) for `~/.ssh/**`, `ssh hpc`, `ssh-add`; hook blocks other hosts and ssh options |
 | Agent loosening its own rules | Gate config and state live outside the upload directory | Local deny rules on editing `~/.config/agent_gate` and this repo |
 
 ## How the forced command works
@@ -68,10 +68,12 @@ Your normal key (a separate line in `authorized_keys`) is unaffected.
 3. **Read-only can be undone by you.** `chmod -R u+w` restores write access. The
    gate itself never runs `chmod`, but jobs and `run` can (see gap 1).
 
-4. **The local layer is advisory.** Claude Code permission rules and the hook can
-   be misconfigured or bypassed, for example by running Claude Code in a "bypass
-   permissions" mode. Do not run in bypass mode with this setup. Everything that
-   matters is enforced on the HPC.
+4. **The local layer is advisory.** Local permission rules and hooks (Claude Code
+   `settings.json` / `hpc_guard.py` or Antigravity `.agents/hooks.json` /
+   `hpc_guard_agy.py`) can be misconfigured or bypassed, for example by running
+   Claude Code in a "bypass permissions" mode or disabling the Antigravity hook.
+   Do not bypass local guards with this setup. Everything that matters is
+   enforced on the HPC.
 
 5. **No backups.** Nothing here replaces backups or snapshots. Find out whether
    your `/scratch` is backed up (usually not) and whether it has a purge policy.
@@ -91,7 +93,8 @@ On the HPC:
   `<jobid>.wrapper.sh`, the sandbox wrapper PBS actually ran.
 - `~/.agent_gate/scripts/<sha256>.sh`: the read-only copy each wrapper runs.
 
-Locally, Claude Code keeps its own transcript of every command it ran.
+Locally, Claude Code and Antigravity each keep their own conversation transcript
+of every command they ran.
 
 ## Revoking access
 

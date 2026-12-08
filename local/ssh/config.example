@@ -42,7 +42,7 @@ Host hportalc
 
 # Your normal, unrestricted access stays under a different alias and, if it uses
 # ControlMaster, a different ControlPath. The agent is denied from using it
-# (see local/claude/settings.json.example and the hpc_guard hook).
+# (see local/claude/settings.json.example, local/antigravity/hooks.json.example and the hpc_guard hooks).
 #
 # Host hpc
 #     HostName CHANGE_ME.hpc.example.edu

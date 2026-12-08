@@ -1,0 +1,19 @@
+{
+  "personal_aliases": ["hpc"],
+  "allow_subcommands": [
+    "help",
+    "jobs",
+    "check",
+    "qstat",
+    "ls",
+    "head",
+    "tail",
+    "cat",
+    "run"
+  ],
+  "ask_subcommands": [
+    "qsub",
+    "qdel"
+  ],
+  "allow_rsync": false
+}

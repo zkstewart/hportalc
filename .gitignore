@@ -1,5 +1,6 @@
-# Machine-specific hook config (copy from hpc_guard.json.example)
+# Machine-specific hook config (copy from *.json.example)
 local/claude/hooks/hpc_guard.json
+local/antigravity/hooks/hpc_guard_agy.json
 __pycache__/
 *.pyc
 *.~[0-9]*~
