@@ -11,6 +11,7 @@ REPO="$(dirname "$TESTS")"
 CHECKER="$REPO/hpc/bin/check_job_script.sh"
 GATE="$REPO/hpc/bin/agent_gate.sh"
 HOOK="$REPO/local/claude/hooks/hpc_guard.py"
+AGY_HOOK="$REPO/local/antigravity/hooks/hpc_guard_agy.py"
 
 T="$(mktemp -d)"
 trap 'chmod -R u+w "$T" 2>/dev/null || true; rm -rf "$T"' EXIT
@@ -744,6 +745,65 @@ expect_hook allow "ssh hportalc run p1 mytool status work"
 expect_hook allow "ssh hportalc run p1 'echo \$(wc -l < x.txt)'"
 expect_hook block "ssh hportalc run p1 \"echo \$(id)\""                 "plain commands"
 expect_hook block "ssh hportalc run p1 'echo' \`id\`"                    "plain commands"
+
+# ---------------------------------------------------------------------------
+echo "hpc_guard_agy.py"
+
+expect_agy_cmd() {   # expect_agy_cmd allow|ask|deny "COMMAND" [pattern]
+    local want="$1" cmd="$2" pat="${3:-}" out rc dec reason
+    out="$(python3 -c 'import json,sys; print(json.dumps({"toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":sys.argv[1]}},"cwd":sys.argv[2],"workspacePaths":[sys.argv[2]]}))' "$cmd" "$T/proj" | python3 "$AGY_HOOK" 2>&1)"; rc=$?
+    dec="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("decision",""))' "$out" 2>/dev/null || true)"
+    reason="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("reason",""))' "$out" 2>/dev/null || true)"
+    if [[ $rc -eq 0 && "$dec" == "$want" ]]; then
+        if [[ -z "$pat" ]] || grep -q -- "$pat" <<< "$reason"; then ok "agy $want: ${cmd//$'\n'/\\n}"; return; fi
+    fi
+    bad "agy expected $want: ${cmd//$'\n'/\\n}${pat:+ matching '$pat'} (rc=$rc dec=$dec)" "$out"
+}
+
+expect_agy_file() {  # expect_agy_file allow|ask|deny TOOL PATH [pattern]
+    local want="$1" tool="$2" path="$3" pat="${4:-}" out rc dec reason
+    out="$(python3 -c 'import json,sys; print(json.dumps({"toolCall":{"id":"t1","name":sys.argv[1],"args":{"Path":sys.argv[2]}},"cwd":sys.argv[3],"workspacePaths":[sys.argv[3]]}))' "$tool" "$path" "$T/proj" | python3 "$AGY_HOOK" 2>&1)"; rc=$?
+    dec="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("decision",""))' "$out" 2>/dev/null || true)"
+    reason="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("reason",""))' "$out" 2>/dev/null || true)"
+    if [[ $rc -eq 0 && "$dec" == "$want" ]]; then
+        if [[ -z "$pat" ]] || grep -q -- "$pat" <<< "$reason"; then ok "agy $tool $want: $path"; return; fi
+    fi
+    bad "agy expected $tool $want: $path${pat:+ matching '$pat'} (rc=$rc dec=$dec)" "$out"
+}
+
+# Command allow/ask/deny tiers
+expect_agy_cmd allow "ssh hportalc help"
+expect_agy_cmd allow "ssh hportalc qstat -f 1234.pbsserver"
+expect_agy_cmd allow "ssh hportalc run p1 'zcat x.paf.gz | head -n 5'"
+expect_agy_cmd ask   "ssh hportalc qsub projects/p1/jobs/agent_good.sh"
+expect_agy_cmd ask   "ssh hportalc qdel 1234.pbsserver"
+expect_agy_cmd ask   "rsync -av hpc_jobs/agent_good.sh hportalc:projects/p1/jobs/"
+expect_agy_cmd ask   "ssh hportalc help && echo hi"
+expect_agy_cmd ask   "ls -la"
+expect_agy_cmd deny  "ssh hpc ls" "only allowed via"
+expect_agy_cmd deny  "ssh -i key hportalc help" "options are not allowed"
+expect_agy_cmd deny  "scp x.sh hportalc:projects/p1/jobs/" "use 'rsync"
+expect_agy_cmd deny  "rsync -av hpc_jobs/agent_bad.sh hportalc:projects/p1/jobs/" "fail the HPC policy"
+expect_agy_cmd deny  "rsync -av --delete hpc_jobs/agent_good.sh hportalc:projects/p1/jobs/" "--delete"
+expect_agy_cmd deny  "cat ~/.ssh/id_ed25519" "SSH keys"
+
+# Custom Antigravity policy overrides (e.g., Stage 4: qsub + rsync moved to allow)
+cat > "$T/guard_agy.json" <<EOF
+{"personal_aliases": ["myhpc"], "allow_subcommands": ["help", "qsub"], "ask_subcommands": ["qdel"], "allow_rsync": true}
+EOF
+HPC_GUARD_AGY_CONFIG="$T/guard_agy.json" expect_agy_cmd allow "ssh hportalc qsub projects/p1/jobs/agent_good.sh"
+HPC_GUARD_AGY_CONFIG="$T/guard_agy.json" expect_agy_cmd allow "rsync -av hpc_jobs/agent_good.sh hportalc:projects/p1/jobs/"
+HPC_GUARD_AGY_CONFIG="$T/guard_agy.json" expect_agy_cmd deny  "rsync -av hpc_jobs/agent_bad.sh hportalc:projects/p1/jobs/" "fail the HPC policy"
+
+# File tool rules
+expect_agy_file deny  read_file  "~/.ssh/config" ".ssh"
+expect_agy_file deny  edit_file  "~/.ssh/authorized_keys" ".ssh"
+expect_agy_file deny  write_file "~/.config/agent_gate/agent_gate.conf" "agent_gate"
+expect_agy_file deny  edit_file  "$REPO/README.md" "hportalc"
+expect_agy_file ask   read_file  "$REPO/README.md"
+expect_agy_file allow read_file  "hpc_jobs/agent_good.sh"
+expect_agy_file allow edit_file  "hpc_jobs/agent_good.sh"
+expect_agy_file allow write_file "hpc_jobs/new.sh"
 
 
 # ---------------------------------------------------------------------------

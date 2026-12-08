@@ -78,7 +78,7 @@ to `PROJECTS` first (setup.md, step 5).
 
 ## Stage 3: agent drives it, qsub on "ask"
 
-- [ ] Add settings, hook and CLAUDE.md to a scratch project (setup.md step 11; not your real pipeline yet), with its own entry in `PROJECTS`.
+- [ ] Add settings/hook and `CLAUDE.md` (Claude Code) or `AGENTS.md` (Antigravity) to a scratch project (setup.md step 11; not your real pipeline yet), with its own entry in `PROJECTS`.
 - [ ] Ask the agent to run a small two-step job chain (`-W depend=afterok`).
 - [ ] Approve each `qsub`/`rsync` prompt; watch how often it polls and how it reacts to DENIED.
 - [ ] Review the audit log and submitted scripts afterwards.

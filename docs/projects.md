@@ -40,7 +40,7 @@ What the gate **enforces**:
   are out of reach of any job.
 - `ssh hportalc jobs <project>` lists that project's jobs.
 
-What is **convention** (the agent follows it because its `CLAUDE.md` says so):
+What is **convention** (the agent follows it because its `CLAUDE.md` / `AGENTS.md` says so):
 
 - inputs live in `projects/<project>/data/` and are read-only;
 - job names include the project: `#PBS -N agent_<project>_<step>`. Then
@@ -88,11 +88,12 @@ The overall number of busy projects is up to you. Each project can have up to
    `PROJECTS`, but keeping the two copies identical avoids confusion.
 
 4. **[PC]** In that session's project folder, set the project name in
-   `CLAUDE.md` (the "This session" section from `local/claude/CLAUDE.md.example`).
+   `CLAUDE.md` (Claude Code) or `AGENTS.md` (Antigravity) — the "This session"
+   section from `local/claude/CLAUDE.md.example`.
 
 ## Running a session
 
-With `Project: sampleA` in its `CLAUDE.md`, the agent works like this:
+With `Project: sampleA` in its `CLAUDE.md` / `AGENTS.md`, the agent works like this:
 
 ```bash
 rsync -av hpc_jobs/agent_sampleA_yahs.sh hportalc:projects/sampleA/jobs/

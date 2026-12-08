@@ -1,0 +1,16 @@
+{
+  "hportalc-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|read_file|edit_file|write_file|view_file|replace_file_content|multi_replace_file_content|write_to_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/hportalc/local/antigravity/hooks/hpc_guard_agy.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

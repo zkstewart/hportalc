@@ -52,8 +52,8 @@ write there (the sandbox confines them to `workdir/`), but an upload with the
 same name could overwrite them. Protect
 `data/`, not the whole project folder, or `workdir/` would become read-only too.
 
-In the agent's `CLAUDE.md`, the "This session" section says
-`Project: sampleA` and gives the stage directory.
+In the agent's `CLAUDE.md` (Claude Code) or `AGENTS.md` (Antigravity), the
+"This session" section says `Project: sampleA` and gives the stage directory.
 
 ## 1. Run a job on files in the working directory
 
@@ -196,7 +196,8 @@ ssh hportalc qsub -W depend=afterok:1234.pbsserver projects/sampleA/jobs/agent_s
 ## What you see as the human
 
 - **Approval prompts:** each `qsub` and upload asks for your approval, as long
-  as they're still set to "ask" in `.claude/settings.json`.
+  as they're still set to "ask" in `.claude/settings.json` (Claude Code) or
+  `hpc_guard_agy.json` (Antigravity).
 - **Audit trail on the HPC:**
   - `~/.agent_gate/gate.log` has every request, allowed or denied;
   - `~/.agent_gate/ledger.tsv` lists both jobs, and `ssh hportalc jobs sampleA`

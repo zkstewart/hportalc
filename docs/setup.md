@@ -335,11 +335,16 @@ Before letting the agent use it, drive the gate yourself, mostly from your PC: w
 through [rollout-plan.md](rollout-plan.md), Stage 2. It checks that the gate
 refuses what it should, that a tiny job runs, and that the audit log records it all.
 
-## 11. [PC] Claude Code settings and hook
+## 11. [PC] Local agent settings and hook
 
 Set this up in a **scratch project** first (rollout-plan.md, Stage 3), not your
 real pipeline. Move to the real project once a few trial runs have gone cleanly
-(Stage 4). In that project:
+(Stage 4). Follow the section below for **Claude Code** or **Antigravity** (or
+both, if you use both in the same project).
+
+### Option A: Claude Code
+
+In the project folder:
 
 1. Merge `local/claude/settings.json.example` into `.claude/settings.json`
    (or `.claude/settings.local.json` if you don't want it committed; if the
@@ -370,27 +375,65 @@ For example, for a project at `~/projects/myproject`:
 
 ```
 ~/projects/myproject/
-├── CLAUDE.md                     ← from CLAUDE.md.example
-├── .claude/settings.local.json   ← from settings.json.example
+├── CLAUDE.md                     ← from local/claude/CLAUDE.md.example
+├── .claude/settings.local.json   ← from local/claude/settings.json.example
 └── hpc_jobs/                     ← the agent writes job scripts here
 ```
 
-The hook, its checker and the gate config stay where they are (this repo and
-`~/.config/agent_gate/`); the project needs no copies.
+### Option B: Antigravity
+
+Antigravity uses `.agents/hooks.json` for lifecycle hooks (which return
+`"allow"`, `"ask"`, or `"deny"` decisions for both command and file tools) and
+auto-discovers `AGENTS.md` or `GEMINI.md` rather than `CLAUDE.md`.
+
+In the project folder:
+
+1. Copy `local/antigravity/hooks.json.example` to `.agents/hooks.json` (if the
+   file already exists, merge the `"hportalc-guard"` entry into the top-level
+   JSON object). Replace `/path/to/hportalc` with where you cloned this repo.
+2. Optional: `hpc_guard_agy.py` wraps `local/claude/hooks/hpc_guard.py`, so it
+   automatically shares `local/claude/hooks/hpc_guard.json` (for `agent_alias`,
+   `gate_conf` and `checker`) and automatically protects this repo from edits.
+   To change your personal alias (default `hpc`), or to move `qsub`/`qdel`/
+   `rsync` from `ask` to `allow` after Stage 3, copy
+   `local/antigravity/hooks/hpc_guard_agy.json.example` to
+   `local/antigravity/hooks/hpc_guard_agy.json` (next to the hook) and edit it.
+3. Copy `local/claude/CLAUDE.md.example` into the project's `AGENTS.md` (or
+   `GEMINI.md`), filling in its "This session" section and `/path/to/hportalc`.
+   If the project already has a `CLAUDE.md` for Claude Code, symlink it instead
+   (`ln -s CLAUDE.md AGENTS.md`) to keep a single copy.
+
+Then start a **new** conversation (or turn) in the project and check that
+`ssh hportalc help` runs without a prompt and that `ssh hpc ls` is refused.
+
+For example, for a project at `~/projects/myproject`:
+
+```
+~/projects/myproject/
+├── AGENTS.md                     ← from CLAUDE.md.example (or symlink → CLAUDE.md)
+├── .agents/hooks.json            ← from local/antigravity/hooks.json.example
+└── hpc_jobs/                     ← the agent writes job scripts here
+```
+
+In both setups, the hooks, checker and gate config stay where they are (this
+repo and `~/.config/agent_gate/`); the project needs no copies.
 
 ### What the permission rules do
 
 | Rule set | Commands | Why |
 |---|---|---|
 | allow | `ssh hportalc help/jobs/check/qstat/ls/head/tail/cat/run` | Read-only, or (`run`) sandboxed and capped, so no prompt needed |
-| ask | `ssh hportalc qsub/qdel`, `rsync` | You approve each submission while trialling. Move `qsub` to allow once you trust the setup. |
+| ask | `ssh hportalc qsub/qdel`, `rsync` | You approve each submission while trialling. Move `qsub` to allow once you trust the setup (in `.claude/settings.json` for Claude Code, or `hpc_guard_agy.json` for Antigravity). |
 | deny | `ssh hpc`, `scp`, `sftp`, `ssh-add`, `ssh-keygen`; reading or editing `~/.ssh`, the gate config and this repo | Keeps the agent off your personal access and its own rules |
 
-Change `ssh hpc` in the deny list to your personal alias.
+Change `ssh hpc` in the deny list (`.claude/settings.json` or `personal_aliases`
+in `hpc_guard_agy.json`) to your personal alias.
 
 ### What the hook does
 
-`hpc_guard.py` runs before every Bash command:
+`hpc_guard.py` runs before every shell command (`Bash` in Claude Code; wrapped
+by `hpc_guard_agy.py` for `run_command` in Antigravity, where `hpc_guard_agy.py`
+also enforces the file and command allow/ask/deny tiers):
 
 - blocks any `ssh`/`rsync` to hosts other than `hportalc`, and any `scp`/`sftp`;
 - blocks `ssh` options with `hportalc` (they could select another key or socket)
@@ -404,18 +447,27 @@ Change `ssh hpc` in the deny list to your personal alias.
 - allows `$( )` inside single quotes, as in `ssh hportalc run P 'wc -l $(ls)'`:
   that text is expanded on the HPC, inside the sandbox, not on your PC.
 
-Test it without the HPC, from this repo's directory:
+Test without the HPC, from this repo's directory:
 
 ```bash
+# Claude Code hook
 echo '{"tool_name":"Bash","tool_input":{"command":"ssh hpc ls"}}' | python3 local/claude/hooks/hpc_guard.py; echo "exit=$?"
 ```
 
 That should print `BLOCKED` and `exit=2`.
 
+```bash
+# Antigravity hook
+echo '{"toolCall":{"name":"run_command","args":{"CommandLine":"ssh hpc ls"}},"cwd":"."}' | python3 local/antigravity/hooks/hpc_guard_agy.py
+```
+
+That should print JSON with `"decision": "deny"`.
+
 ## Don't
 
-- Don't run Claude Code with permission bypass enabled when this is set up. The
-  ask and deny rules stop applying.
+- Don't run Claude Code with permission bypass enabled (or disable the
+  Antigravity `hportalc-guard` hook) when this is set up. The local ask and
+  deny rules stop applying.
 - Don't load the agent key into `ssh-agent` for other uses.
 - Don't add the agent key anywhere else (GitHub, other servers).
 
